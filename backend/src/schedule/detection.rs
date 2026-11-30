@@ -128,6 +128,7 @@ async fn start_or_resume(
         {
             host::validate_account(host, &mut run).await?;
             run.recover()?;
+            run.updated_at = now_ms();
             host::write(host, &run, Some(version)).await?;
             return Ok(run);
         }

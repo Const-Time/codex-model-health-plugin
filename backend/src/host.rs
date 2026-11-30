@@ -166,18 +166,30 @@ pub async fn validate_account(host: &HostClient, run: &mut Run) -> Result<(), Pl
     run.credential_revision = account.credential_revision;
     Ok(())
 }
-pub async fn read(host: &HostClient, slot: usize) -> Result<Option<(Run, u64)>, PluginFault> {
+pub async fn state_get(
+    host: &HostClient,
+    namespace: &str,
+    key: String,
+) -> Result<Option<StateRecord>, PluginFault> {
     let reply: StateGetResult = metadata(
         host,
         "host.state.get",
         StateGetRequest {
-            namespace: "runs".into(),
-            key: format!("run-{slot}"),
+            namespace: namespace.into(),
+            key,
         },
     )
     .await?;
-    reply
-        .record
+    Ok(reply.record)
+}
+
+pub async fn read_run(
+    host: &HostClient,
+    namespace: &str,
+    key: String,
+) -> Result<Option<(Run, u64)>, PluginFault> {
+    state_get(host, namespace, key)
+        .await?
         .map(|r| {
             serde_json::from_value(r.value)
                 .map(|run| (run, r.version))
@@ -185,18 +197,33 @@ pub async fn read(host: &HostClient, slot: usize) -> Result<Option<(Run, u64)>, 
         })
         .transpose()
 }
-pub async fn write(host: &HostClient, run: &Run, version: Option<u64>) -> Result<(), PluginFault> {
-    let _: StatePutResult = metadata(
+pub async fn state_put(
+    host: &HostClient,
+    namespace: &str,
+    key: String,
+    value: &impl Serialize,
+    version: Option<u64>,
+) -> Result<u64, PluginFault> {
+    let reply: StatePutResult = metadata(
         host,
         "host.state.put",
         StatePutRequest {
-            namespace: "runs".into(),
-            key: format!("run-{}", run.slot),
-            value: serde_json::to_value(run).map_err(|_| invalid("状态编码失败"))?,
+            namespace: namespace.into(),
+            key,
+            value: serde_json::to_value(value).map_err(|_| invalid("状态编码失败"))?,
             expected_version: version,
         },
     )
     .await?;
+    Ok(reply.version)
+}
+
+pub async fn read(host: &HostClient, slot: usize) -> Result<Option<(Run, u64)>, PluginFault> {
+    read_run(host, "runs", format!("run-{slot}")).await
+}
+
+pub async fn write(host: &HostClient, run: &Run, version: Option<u64>) -> Result<(), PluginFault> {
+    state_put(host, "runs", format!("run-{}", run.slot), run, version).await?;
     Ok(())
 }
 

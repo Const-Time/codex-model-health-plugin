@@ -1,5 +1,6 @@
 pub mod domain;
 pub mod engine;
+mod history;
 mod host;
 mod management;
 mod schedule;

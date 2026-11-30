@@ -4,7 +4,7 @@ import { BaseButton, BaseCard, BaseSelect, BaseSegmented, BaseTable, BaseTag, Ba
 import type { BaseTableColumn } from '@codex-proxy/ui'
 import { Play, Pause, Square, RefreshCw, FlaskConical, ArrowLeft, ArrowRight, Check, Fingerprint, ShieldCheck } from '@lucide/vue'
 import { api } from './api'
-import type { Bootstrap, Run, History, Method } from './api'
+import type { Bootstrap, Run, RunReply, History, HistoryPage, Method } from './api'
 import { accountDisplayName } from './accountDisplay'
 import { formatTime, methodText, statusText, verdict, tone, reasonText } from './presentation'
 import SourceUpdates from './SourceUpdates.vue'
@@ -14,6 +14,10 @@ import { requestModels } from './requestModels'
 
 const preview = import.meta.env.DEV && new URLSearchParams(location.search).get('preview') === '1'
 const bootstrap = ref<Bootstrap | null>(null), history = ref<History[]>([]), run = ref<Run | null>(null)
+const historyLoading = ref(false), historyError = ref('')
+const historyPage = ref(1), historyTotal = ref<number | null>(null), historyPageSize = ref(16)
+const historyPages = computed(() => Math.ceil((historyTotal.value ?? 0) / historyPageSize.value))
+const archived = ref(false)
 const loading = ref(true), error = ref(''), action = ref(false), pumping = ref(false), modelsLoading = ref(false), starting = ref(false)
 const account = ref(''), model = ref(''), claimed = ref(''), models = ref<string[]>([])
 const method = ref<Method>('meow')
@@ -34,13 +38,14 @@ function switchPanel(value: string) {
   panel.value = value
   reportOpen.value = false
   if (value === 'schedule') scheduleVisited.value = true
+  if (value === 'history') void loadHistory()
 }
 const reportView = ref('fingerprint')
 let disposed = false
 let pollTimer: ReturnType<typeof setTimeout> | undefined
 let polling = false, runSequence = 0, lastHistoryRefresh = 0
 const count = computed(() => catalog.value?.tiers.find(t => t.id === tier.value)?.count ?? 0)
-const finished = computed(() => run.value?.status === 'completed' || run.value?.status === 'stopped')
+const finished = computed(() => archived.value || run.value?.status === 'completed' || run.value?.status === 'stopped')
 const valid = computed(() => run.value?.attempts.filter(a => a.status === 'ok').length ?? 0)
 const failures = computed(() => run.value?.attempts.filter(a => a.status === 'error').length ?? 0)
 const canStart = computed(() => account.value && model.value && claimed.value && count.value > 0 && !loading.value && !modelsLoading.value && !action.value && !pumping.value && !error.value && bootstrap.value?.background_supported === true)
@@ -50,7 +55,7 @@ const candidates = computed<[string, number][]>(() => {
   const report = run.value?.report
   return report?.method === 'modeltrace' ? (report.analysis?.results.slice(0,5).map(r => [r.display_name,r.probability] as [string,number]) ?? []) : Object.entries(report?.matches ?? {}).sort((a,b) => b[1]-a[1])
 })
-const historyColumns: BaseTableColumn<History>[] = [{key:'created_at',label:'检测时间',kind:'datetime',format:value=>formatTime(Number(value))},{key:'account_name',label:'账号',kind:'identity',size:'xl'},{key:'method',label:'检测方法',size:'lg',format:value=>methodText(value as Method | undefined)},{key:'request_model',label:'请求模型',kind:'mono',size:'lg'},{key:'result',label:'检测结果',kind:'custom',size:'xl'},{key:'actions',label:'操作',kind:'actions'}]
+const historyColumns: BaseTableColumn<History>[] = [{key:'updated_at',label:'最近更新',kind:'datetime',format:value=>formatTime(Number(value))},{key:'account_name',label:'账号',kind:'identity',size:'xl'},{key:'method',label:'检测方法',size:'lg',format:value=>methodText(value as Method | undefined)},{key:'request_model',label:'请求模型',kind:'mono',size:'lg'},{key:'result',label:'检测结果',kind:'custom',size:'xl'},{key:'actions',label:'操作',kind:'actions'}]
 const attemptColumns = [{key:'number',label:'#',kind:'index'},{key:'job_id',label:'样本',kind:'mono',size:'xl'},{key:'status',label:'状态',kind:'status'},{key:'answer',label:'回答 / 错误',kind:'custom',size:'2xl'},{key:'request_id',label:'请求 ID',kind:'mono',size:'2xl'}] satisfies BaseTableColumn[]
 const attemptRows = computed(() => run.value?.attempts.map((attempt, index) => ({ ...attempt, number: index + 1, id: index })) ?? [])
 const historyResult = (row: History) => row.status === 'completed' || row.status === 'stopped' ? verdict(row.report, row.status) : statusText[row.status]
@@ -59,10 +64,28 @@ const attemptTone = (status: string) => status === 'ok' ? 'success' : status ===
 const accountOptions = computed(() => bootstrap.value?.accounts.map(a => ({value:a.id,label:accountDisplayName(a)})) ?? [])
 
 function message(cause: unknown) { return cause instanceof Error ? cause.message : String(cause) }
-async function loadHistory() { history.value = (await api<{runs: History[]}>('runs')).runs; lastHistoryRefresh = Date.now() }
+async function loadHistory(page = historyPage.value) {
+  if (historyLoading.value) return
+  historyLoading.value = true
+  try {
+    const result = await api<HistoryPage>('runs', undefined, page === 1 ? undefined : `page=${page}`)
+    if (!disposed) {
+      history.value = result.runs
+      historyPage.value = result.page
+      historyTotal.value = result.total
+      historyPageSize.value = result.page_size
+      historyError.value = ''
+    }
+  } catch (cause) {
+    if (!disposed) historyError.value = message(cause)
+  } finally {
+    lastHistoryRefresh = Date.now()
+    historyLoading.value = false
+  }
+}
 async function load() {
   loading.value = true; error.value = ''
-  try { bootstrap.value = await api<Bootstrap>('bootstrap'); await loadHistory(); models.value = requestModels(bootstrap.value.catalog.methods.flatMap(c => c.models.map(m => m.id))) }
+  try { bootstrap.value = await api<Bootstrap>('bootstrap'); models.value = requestModels(bootstrap.value.catalog.methods.flatMap(c => c.models.map(m => m.id))) }
   catch (cause) { error.value = message(cause) }
   finally { loading.value = false }
 }
@@ -74,17 +97,24 @@ async function operate(fn: () => Promise<void>) {
 }
 async function refreshRun(id: string) {
   const sequence = runSequence
-  const result = await api<{run: Run; background_running: boolean}>('runs/get', {id})
-  if (!disposed && !action.value && sequence === runSequence && run.value?.id === id) { run.value = result.run; pumping.value = result.background_running }
+  const result = await api<RunReply>('runs/get', {id})
+  if (!disposed && !action.value && sequence === runSequence && run.value?.id === id) applyRun(result)
+}
+function applyRun(result: RunReply) {
+  run.value = result.run
+  archived.value = result.archived === true
+  pumping.value = result.background_running && !archived.value
 }
 async function poll() {
   if (disposed || polling) return
   polling = true
   try {
     if (document.visibilityState === 'visible' && !action.value && !loading.value) {
-      const refreshHistory = Date.now() - lastHistoryRefresh >= 15000
-      if (run.value && (pumping.value || refreshHistory)) await refreshRun(run.value.id)
-      if (refreshHistory) await loadHistory()
+      if (panel.value === 'history' && !reportOpen.value) {
+        if (historyPage.value === 1 && Date.now() - lastHistoryRefresh >= 15000) await loadHistory()
+      } else if (run.value && (pumping.value || (reportOpen.value && !finished.value))) {
+        await refreshRun(run.value.id)
+      }
     }
   } catch (cause) { if (!disposed) error.value = `状态刷新失败：${message(cause)}；后台任务不会因此重发` }
   finally { polling = false; if (!disposed) pollTimer = setTimeout(() => { void poll() }, 3000) }
@@ -93,23 +123,22 @@ async function start() {
   if (!canStart.value) return
   starting.value = true
   await operate(async () => {
-    const result = await api<{run: Run; background_running: boolean}>('runs/start', {method:method.value,account_id:account.value,request_model:model.value,claimed_model:claimed.value,tier:tier.value}); run.value = result.run; pumping.value = result.background_running
+    applyRun(await api<RunReply>('runs/start', {method:method.value,account_id:account.value,request_model:model.value,claimed_model:claimed.value,tier:tier.value}))
     reportView.value = 'fingerprint'
     reportOpen.value = true
-    await loadHistory()
+    await loadHistory(1)
   })
   starting.value = false
 }
 async function control(command: string) {
-  if (!run.value) return
-  await operate(async () => { const result = await api<{run: Run; background_running: boolean}>('runs/control', {id:run.value!.id,action:command}); run.value = result.run; pumping.value = result.background_running; await loadHistory() })
+  if (!run.value || archived.value) return
+  await operate(async () => { applyRun(await api<RunReply>('runs/control', {id:run.value!.id,action:command})); await loadHistory() })
 }
 async function openRun(id: string) {
   await operate(async () => {
-    const result = await api<{run: Run; background_running: boolean}>('runs/get', {id})
+    const result = await api<RunReply>('runs/get', {id})
     if (result.run.id !== run.value?.id) reportView.value = 'fingerprint'
-    run.value = result.run
-    pumping.value = result.background_running
+    applyRun(result)
     reportOpen.value = true
   })
 }
@@ -123,7 +152,8 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
     <div class="health-toolbar">
       <BaseSegmented :model-value="panel" label="模型体检分区" :options="panels" class="health-navigation" @update:model-value="switchPanel" />
       <BaseButton v-if="run && !reportOpen && !finished" size="sm" @click="reportOpen = true">返回当前检测</BaseButton>
-      <BaseIconButton label="刷新账号和历史" :disabled="loading || action" @click="load"><RefreshCw class="size-4" /></BaseIconButton>
+      <BaseIconButton v-if="panel === 'history' && !reportOpen" label="刷新检测历史" :disabled="historyLoading" @click="loadHistory()"><RefreshCw class="size-4" /></BaseIconButton>
+      <BaseIconButton v-else label="刷新账号" :disabled="loading || action" @click="load"><RefreshCw class="size-4" /></BaseIconButton>
     </div>
     <div v-if="error" class="error-panel" role="alert"><strong>操作未完成</strong><p>{{ error }}</p><BaseButton size="sm" @click="error=''; run ? openRun(run.id) : load()">重新读取状态</BaseButton></div>
     <p v-if="bootstrap && !bootstrap.background_supported" class="error-panel" role="alert">此宿主不支持后台检测 v1，请先升级配套宿主。未发送任何检测请求。</p>
@@ -152,7 +182,7 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
 
     <SchedulePanel v-if="bootstrap && scheduleVisited" v-show="panel === 'schedule' && !reportOpen" :accounts="bootstrap.accounts" :models="models" :methods="bootstrap.catalog.methods" :scheduled-detection-supported="bootstrap.scheduled_detection_supported" :maximum-concurrent-accounts="bootstrap.maximum_concurrent_accounts" @view-report="openRun" />
     <div v-if="reportOpen && run" class="grid min-w-0 gap-3">
-      <BaseButton class="justify-self-start" variant="ghost" size="sm" @click="reportOpen = false">
+      <BaseButton class="justify-self-start" variant="ghost" size="sm" @click="switchPanel(panel)">
         <ArrowLeft class="size-4" />返回{{ panels.find(option => option.value === panel)?.label }}
       </BaseButton>
       <BaseCard>
@@ -160,7 +190,8 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
       <template #body>
         <div class="progress-facts"><div><span>有效样本</span><strong>{{ valid }} <small>/ {{ run.plan.jobs.length }}</small></strong></div><div><span>尝试（含中断）</span><strong>{{ run.attempts.length }} <small v-if="run.scheduled">每题最多 3 次</small><small v-else>/ {{ run.plan.jobs.length + run.plan.retry_budget }}</small></strong></div><div><span>失败 / 中断</span><strong>{{ failures }}</strong></div><div><span>检测结论</span><strong class="verdict-text">{{ verdict(run.report,run.status) }}</strong></div></div>
         <progress class="sample-progress" :value="valid" :max="run.plan.jobs.length" aria-label="有效样本进度" />
-        <p v-if="pumping" role="status" class="muted text-cp-sm">宿主后台检测中，可切换菜单或关闭浏览器；暂停/结束将保留当前题的用量与结果。</p>
+        <p v-if="archived && run.status === 'paused'" class="muted text-cp-sm">此检测已归档，可查看报告和请求明细。</p>
+        <p v-else-if="pumping" role="status" class="muted text-cp-sm">宿主后台检测中，可切换菜单或关闭浏览器；暂停/结束将保留当前题的用量与结果。</p>
         <p v-else-if="!finished && run.scheduled" class="muted text-cp-sm">定时检测由后台逐题执行；暂停后请在定时计划中勾选恢复并保存。</p><p v-else-if="!finished" class="muted text-cp-sm">后台检测已暂停或中断。点击“继续检测”后由宿主续测；未知结果会计入尝试预算。</p>
         <p v-if="lastError" class="sample-error" role="status">最近一次异常：{{ lastError }}</p>
         <div class="flex flex-wrap justify-between items-center gap-3 mt-5 mb-4"><BaseSegmented v-model="reportView" label="报告视图" :options="[{value:'fingerprint',label:'指纹报告'},{value:'samples',label:'请求明细'}]" /><span class="muted text-cp-xs">{{ formatTime(run.updated_at) }} 更新 · {{ run.key_name }}</span></div>
@@ -191,25 +222,36 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
       </BaseCard>
     </div>
     <BaseCard v-if="panel === 'history' && !reportOpen">
-      <template #header><h2>检测历史</h2></template>
+      <template #header>
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2>检测历史</h2>
+          <span v-if="historyTotal !== null" class="muted text-cp-sm" role="status">共 {{ historyTotal }} 条</span>
+        </div>
+      </template>
       <template #body>
-        <div class="desktop-records">
-          <BaseTable :columns="historyColumns" :rows="history" :loading="loading" empty-text="还没有检测记录">
+        <p v-if="historyError" class="sample-error" role="alert">读取检测历史失败：{{ historyError }}</p>
+        <div v-if="!historyError || history.length" class="desktop-records history-records">
+          <BaseTable :columns="historyColumns" :rows="history" :loading="historyLoading && !history.length" density="compact" empty-text="还没有检测记录">
             <template #result="{ row }"><BaseTag :type="tone(row.report,row.status)">{{ historyResult(row) }}</BaseTag></template>
             <template #actions="{ row }"><BaseIconButton :label="'查看 ' + row.account_name + ' 的检测报告'" :disabled="action" @click="openRun(row.id)"><ArrowRight class="size-4" /></BaseIconButton></template>
           </BaseTable>
         </div>
-        <div class="mobile-records" :aria-busy="loading">
-          <p v-if="!history.length" class="muted">{{ loading ? '正在读取检测记录…' : '还没有检测记录' }}</p>
+        <div class="mobile-records" :aria-busy="historyLoading">
+          <p v-if="!history.length && !historyError" class="muted">{{ historyLoading ? '正在读取检测记录…' : '还没有检测记录' }}</p>
           <article v-for="row in history" :key="row.id" class="health-record">
             <header><strong>{{ row.account_name }}</strong><BaseTag :type="tone(row.report,row.status)">{{ historyResult(row) }}</BaseTag></header>
             <dl>
               <div><dt>请求模型</dt><dd class="font-mono">{{ row.request_model }}</dd></div>
               <div><dt>检测方法</dt><dd>{{ methodText(row.method) }}</dd></div>
-              <div><dt>检测时间</dt><dd>{{ formatTime(row.created_at) }}</dd></div>
+              <div><dt>最近更新</dt><dd>{{ formatTime(row.updated_at) }}</dd></div>
             </dl>
             <footer><BaseButton size="sm" :disabled="action" :aria-label="'查看 ' + row.account_name + ' 的检测报告'" @click="openRun(row.id)">查看报告 <ArrowRight class="size-4" /></BaseButton></footer>
           </article>
+        <nav v-if="historyPages > 1" class="flex flex-wrap items-center justify-end gap-2 pt-3" aria-label="检测历史分页">
+          <BaseButton size="sm" :disabled="historyLoading || historyPage === 1" @click="loadHistory(historyPage - 1)">上一页</BaseButton>
+          <span class="muted text-cp-sm" aria-live="polite">{{ historyPage }} / {{ historyPages }}</span>
+          <BaseButton size="sm" :disabled="historyLoading || historyPage >= historyPages" @click="loadHistory(historyPage + 1)">下一页</BaseButton>
+        </nav>
         </div>
       </template>
     </BaseCard>

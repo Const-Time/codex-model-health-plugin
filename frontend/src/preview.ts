@@ -18,7 +18,7 @@ const previewAccounts = [
 function traceReport(valid: number): ModelTraceReport {return {method:'modeltrace',verdict:valid===3?'attributed':'insufficient',valid_samples:valid,planned_samples:3,reasons:valid===3?[]:['samples_incomplete'],analysis:valid?{prediction_name:'gpt-6-astra',family_prediction_name:'GPT',results:['gpt-6-astra','gpt-6-sol','gpt-5.6-sol','claude-opus-5','gpt-5.5'].map((model,i)=>({model,display_name:model,probability:[.84,.08,.03,.025,.025][i]!})),family_probabilities:[{family:'gpt',display_name:'GPT',probability:.975},{family:'claude',display_name:'Claude',probability:.025}]}:null}}
 function report(valid: number, total: number): Report { return {verdict:valid >= total*.6 ? 'match' : 'insufficient',model:valid>=total*.6 ? 'gpt-6-astra':null,valid_samples:valid,planned_samples:total,matches:{'gpt-6-astra':valid ? .987 : .333,'gpt-5.6-sol':valid ? .011 : .333,'other_known_external':valid ? .002 : .334},thresholds:{'gpt-6-astra':.92,'gpt-5.6-sol':.94,'other_known_external':.98},reasons:valid>=total*.6?[]:['samples_incomplete'],quality_status:valid>=total*.6?'sufficient':'insufficient_valid_samples'} }
 function example(id: string, total = 32): Run {return {id,created_at:Date.now()-3600000,updated_at:Date.now()-3500000,account_id:'demo-a',account_name:'主账号 A · 固定代理',key_name:'模型体检专用',status:'completed',inflight:null,plan:{engine_version:'4.5.4',id:catalog.id,version:catalog.version,hash:catalog.hash,tier:'low',claimed_model:'gpt-6-astra',request_model:'gpt-6-astra',jobs:Array.from({length:total},(_,i)=>({job_id:`probe-${i%6}:${Math.floor(i/6)}`})),retry_budget:Math.ceil(total/2)},attempts:Array.from({length:total},(_,i)=>({job_id:`probe-${i%6}:${Math.floor(i/6)}`,status:'ok',category:'cat',answer:'cat',request_id:`preview-request-${i+1}`})),report:report(total,total)}}
-function summary(r: Run): History {return {id:r.id,method:r.plan.method,created_at:r.created_at,account_name:r.account_name,account_id:r.account_id,key_name:r.key_name,request_model:r.plan.request_model,claimed_model:r.plan.claimed_model,tier:r.plan.tier,baseline_hash:r.plan.hash,status:r.status,attempts:r.attempts.length,planned:r.plan.jobs.length,report:r.report}}
+function summary(r: Run): History {return {id:r.id,method:r.plan.method,created_at:r.created_at,updated_at:r.updated_at,account_name:r.account_name,account_id:r.account_id,key_name:r.key_name,request_model:r.plan.request_model,claimed_model:r.plan.claimed_model,tier:r.plan.tier,baseline_hash:r.plan.hash,status:r.status,attempts:r.attempts.length,planned:r.plan.jobs.length,report:r.report}}
 
 export function installPreview() {
   applyResolvedTheme(document.documentElement,resolveTheme(params.get('theme') === 'dark' ? 'dark' : 'light',DEFAULT_THEME_COLOR,DEFAULT_CUSTOM_THEME_COLOR))
@@ -77,7 +77,13 @@ export function installPreview() {
       if (input.body) schedule = {concurrency:data.concurrency ?? 1,detection:data.detection || schedule.detection,enabled:data.enabled,model:data.model,interval_minutes:data.interval_minutes,timing:data.timing || schedule.timing,accounts:data.account_ids.map((id:string)=>({account_id:id,name:previewAccounts.find(a=>a.id===id)?.email || id,next_at:scheduleDates(data.timing || schedule.timing,data.interval_minutes)[0]!,status:'waiting',checked_at:null,message:'',pending:null}))}
       return respond(schedule)
     }
-    if (input.path === 'api/runs') return respond({runs:runs.map(summary)})
+    if (input.path === 'api/runs') {
+      const pageSize = 16
+      const requestedPage = Number(new URLSearchParams(input.query).get('page') ?? 1)
+      const page = Math.min(requestedPage, Math.max(1, Math.ceil(runs.length / pageSize)))
+      const sorted = [...runs].sort((a, b) => b.updated_at - a.updated_at)
+      return respond({runs:sorted.slice((page - 1) * pageSize, page * pageSize).map(summary),total:runs.length,page,page_size:pageSize})
+    }
     if (input.path === 'api/runs/start') {
       const selected = methods.methods.find(m=>m.method===data.method)!
       const selectedAccount = previewAccounts.find(account=>account.id===data.account_id) ?? previewAccounts[0]!

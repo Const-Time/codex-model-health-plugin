@@ -1,7 +1,7 @@
 use crate::{
     Service,
     domain::{Method, Run, SLOTS, Status, slot_from_id},
-    host, invalid, now_ms, now_nanos, updates,
+    history, host, invalid, now_ms, now_nanos, updates,
 };
 use gateway_plugin_sdk::{
     ErrorCode, PluginFault,
@@ -101,19 +101,9 @@ pub(crate) async fn find(host: &HostClient, id: &str) -> Result<(Run, u64), Plug
         .await?
         .ok_or_else(|| invalid("检测记录不存在"))?;
     if run.id != id {
-        return Err(invalid("检测记录已超出 16 条历史保留窗口"));
+        return Err(invalid("检测任务已归档或超出保留范围"));
     }
     Ok((run, version))
-}
-async fn histories(host: &HostClient) -> Result<Vec<(Run, u64)>, PluginFault> {
-    let mut runs = Vec::new();
-    for slot in 0..SLOTS {
-        if let Some(run) = host::read(host, slot).await? {
-            runs.push(run);
-        }
-    }
-    runs.sort_by_key(|(r, _)| std::cmp::Reverse(r.created_at));
-    Ok(runs)
 }
 pub(crate) async fn update_report(service: &Service, run: &mut Run) -> Result<(), PluginFault> {
     run.report = service
@@ -233,10 +223,12 @@ async fn dispatch(
     service: &Service,
     call: TypedCall<ManagementRequest>,
 ) -> Result<TypedReply<ManagementResponse>, PluginFault> {
-    if !call.request.query.is_empty() || call.payload.len() > 8192 {
+    let route = (call.request.method.as_str(), call.request.path.as_str());
+    if (!call.request.query.is_empty() && route != ("GET", "api/runs")) || call.payload.len() > 8192
+    {
         return Err(invalid("管理请求大小或查询参数不符合接口"));
     }
-    match (call.request.method.as_str(), call.request.path.as_str()) {
+    match route {
         ("POST", "api/schedule/preview") => reply(crate::schedule::preview(input(&call)?)?),
         ("GET", "api/schedule") => reply(
             serde_json::to_value(crate::schedule::read(&call.host).await?.0)
@@ -281,13 +273,22 @@ async fn dispatch(
                     .map_err(|_| invalid("模型列表编码失败"))?,
             )
         }
-        ("GET", "api/runs") => reply(
-            json!({"runs":histories(&call.host).await?.iter().map(|(r,_)|r.summary()).collect::<Vec<_>>()}),
-        ),
+        ("GET", "api/runs") => {
+            let _lock = service.state.lock().await;
+            reply(history::page(&call.host, &call.request.query).await?)
+        }
         ("POST", "api/runs/get") => {
             let query: Identity = input(&call)?;
-            let (run, _) = find(&call.host, &query.id).await?;
-            reply(json!({"run":run,"busy":service.execution.available_permits()==0}))
+            let _lock = service.state.lock().await;
+            if let Some((run, _)) = host::read(&call.host, slot_from_id(&query.id)?).await?
+                && run.id == query.id
+            {
+                return reply(json!({"run":run,"busy":service.execution.available_permits()==0}));
+            }
+            let run = history::archived(&call.host, &query.id)
+                .await?
+                .ok_or_else(|| invalid("检测记录不存在或超出保留范围"))?;
+            reply(json!({"run":run,"archived":true,"busy":false}))
         }
         ("POST", "api/runs/start") => start(service, &call.host, input(&call)?).await,
         ("POST", "api/runs/control") => control(service, &call.host, input(&call)?).await,
@@ -346,7 +347,7 @@ pub(crate) async fn create_run(
     }
     let plan=service.engine.query(json!({"op":"prepare","method":query.method,"tier":query.tier,"claimed_model":query.claimed_model,"request_model":query.request_model})).await?;
     let _lock = service.state.lock().await;
-    let history = histories(host).await?;
+    let live = history::live_runs(host).await?;
     let schedule = crate::schedule::read(host).await?.0;
     let active_runs: Vec<_> = schedule
         .accounts
@@ -355,25 +356,21 @@ pub(crate) async fn create_run(
         .filter_map(|entry| entry.run_id.as_deref())
         .collect();
     let slot = (0..SLOTS)
-        .find(|s| !history.iter().any(|(r, _)| r.slot == *s))
+        .find(|s| !live.iter().any(|(r, _)| r.slot == *s))
         .or_else(|| {
-            history
-                .iter()
-                .rev()
-                .find(|(r, _)| {
+            live.iter()
+                .filter(|(r, _)| {
                     r.finished()
                         || (r.scheduled
                             && r.status == Status::Paused
                             && r.inflight.is_none()
                             && !active_runs.contains(&r.id.as_str()))
                 })
+                .min_by_key(|(r, _)| (r.created_at, r.slot))
                 .map(|(r, _)| r.slot)
         })
         .ok_or_else(|| invalid("已有 16 个未结束任务，请先结束一个任务"))?;
-    let version = history
-        .iter()
-        .find(|(r, _)| r.slot == slot)
-        .map(|(_, v)| *v);
+    let previous = live.iter().find(|(r, _)| r.slot == slot);
     let account_identity = host::account_identity(&account);
     let mut run = Run {
         id: format!("{slot}-{}", now_nanos()),
@@ -397,7 +394,10 @@ pub(crate) async fn create_run(
         retry_from: 0,
     };
     update_report(service, &mut run).await?;
-    host::write(host, &run, version).await?;
+    if let Some((previous, _)) = previous {
+        history::preserve(host, previous, &live).await?;
+    }
+    host::write(host, &run, previous.map(|(_, version)| *version)).await?;
     Ok(run)
 }
 

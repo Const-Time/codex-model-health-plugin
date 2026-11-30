@@ -132,9 +132,19 @@ impl Peer {
         input: Option<Value>,
         host: &mut Host,
     ) -> Result<Value, PluginFault> {
+        self.api_query(path, "", input, host).await
+    }
+
+    async fn api_query(
+        &mut self,
+        path: &str,
+        query: &str,
+        input: Option<Value>,
+        host: &mut Host,
+    ) -> Result<Value, PluginFault> {
         let id = self.sequence;
         self.sequence += 2;
-        self.send(Frame{message:Message::Call{id,method:"management.handle".into(),context:CallContext{request:None,call_id:id,instance_id:"test".into(),generation:1,incarnation:"test".into(),stage:Stage::Management,timeout_ms:120000,resource_stream:false,resource_scope_id:"scope".into(),request_id:None,attempt_id:None,account_id:None,credential_revision:None},params:json!({"method":if input.is_some(){"POST"}else{"GET"},"path":path,"query":"","content_type":input.as_ref().map(|_|"application/json"),"headers":if self.background_supported { let mut headers=vec![json!({"name":"x-cpr-background-version","value":[49]})]; if let Some(active)=&self.background_active {headers.push(json!({"name":"x-cpr-background-active","value":active.as_bytes()}));} headers } else {vec![]}})},payload:input.map(|v|serde_json::to_vec(&v).unwrap()).unwrap_or_default()}).await;
+        self.send(Frame{message:Message::Call{id,method:"management.handle".into(),context:CallContext{request:None,call_id:id,instance_id:"test".into(),generation:1,incarnation:"test".into(),stage:Stage::Management,timeout_ms:120000,resource_stream:false,resource_scope_id:"scope".into(),request_id:None,attempt_id:None,account_id:None,credential_revision:None},params:json!({"method":if input.is_some(){"POST"}else{"GET"},"path":path,"query":query,"content_type":input.as_ref().map(|_|"application/json"),"headers":if self.background_supported { let mut headers=vec![json!({"name":"x-cpr-background-version","value":[49]})]; if let Some(active)=&self.background_active {headers.push(json!({"name":"x-cpr-background-active","value":active.as_bytes()}));} headers } else {vec![]}})},payload:input.map(|v|serde_json::to_vec(&v).unwrap()).unwrap_or_default()}).await;
         loop {
             let frame = self.receive().await;
             match frame.message {
@@ -266,6 +276,7 @@ impl Peer {
 #[derive(Default)]
 struct Host {
     state: BTreeMap<String, (Value, u64)>,
+    fail_state_put_once: Option<String>,
     executions: Vec<Value>,
     bodies: Vec<Value>,
     fail: bool,
@@ -285,6 +296,20 @@ struct Host {
 }
 fn account(id: &str, revision: u64) -> Value {
     json!({"account_id":id,"provider_id":"openai","credential_revision":revision,"name":id,"email":null,"upstream_user_id":format!("user-{id}"),"upstream_account_id":format!("upstream-{id}"),"plan_type":"pro","authentication_kind":"oauth","enabled":true,"credential_state":"ready","has_refresh_token":true,"access_token_expires_at_ms":null,"next_refresh_at_ms":null})
+}
+fn assert_state_namespace(params: &Value) {
+    assert!(matches!(
+        params["namespace"].as_str(),
+        Some(
+            "runs"
+                | "schedule"
+                | "history-index"
+                | "history-0"
+                | "history-1"
+                | "history-2"
+                | "history-3"
+        )
+    ));
 }
 impl Host {
     fn account(&self, id: &str) -> Value {
@@ -433,21 +458,22 @@ impl Host {
                 metadata(json!({"models":["gpt-6-astra"]}))
             }
             "host.state.get" => {
-                assert!(matches!(
-                    params["namespace"].as_str(),
-                    Some("runs" | "schedule")
-                ));
+                assert_state_namespace(&params);
                 let record = self.state.get(params["key"].as_str().unwrap()).map(
                     |(value, version)| json!({"value":value,"version":version,"schema_version":1}),
                 );
                 metadata(json!({"record":record}))
             }
             "host.state.put" => {
-                assert!(matches!(
-                    params["namespace"].as_str(),
-                    Some("runs" | "schedule")
-                ));
+                assert_state_namespace(&params);
                 let key = params["key"].as_str().unwrap().to_string();
+                if self.fail_state_put_once.as_deref() == Some(&key) {
+                    self.fail_state_put_once = None;
+                    return Err(PluginFault::new(
+                        ErrorCode::Conflict,
+                        "fixture write failure",
+                    ));
+                }
                 let current = self.state.get(&key).map(|(_, v)| *v);
                 if current != params["expected_version"].as_u64() {
                     return Err(PluginFault::new(ErrorCode::Conflict, "CAS conflict"));
@@ -1368,6 +1394,156 @@ fn detection_input(method: &str) -> Value {
     value["detection"] = json!({"method":method,"tier":"low","claimed_model":"gpt-6-astra"});
     value
 }
+
+#[tokio::test]
+async fn history_keeps_the_replaced_report_and_lists_it_after_restart() {
+    use codex_model_health_plugin::domain::SLOTS;
+
+    let mut peer = Peer::new().await;
+    let mut host = Host::default();
+    let template = peer.start(&mut host).await;
+    for slot in 0..SLOTS {
+        let mut run = template.clone();
+        run["id"] = json!(format!("{slot}-{}", slot + 1));
+        run["slot"] = json!(slot);
+        run["created_at"] = json!(slot + 1);
+        run["updated_at"] = json!(slot + 1);
+        run["status"] = json!("completed");
+        if slot == 0 {
+            run["status"] = json!("paused");
+            run["scheduled"] = json!(true);
+            run["attempts"] = json!([{"job_id":"sample","status":"error","error":"network"}]);
+        }
+        host.state.insert(format!("run-{slot}"), (run, 1));
+    }
+    let oldest = host.state["run-0"].0.clone();
+    let query = json!({"account_id":"account-b","request_model":"gpt-6-astra","claimed_model":"gpt-6-astra","tier":"low"});
+    for key in ["index", "run-0"] {
+        host.fail_state_put_once = Some(key.into());
+        let failure = peer
+            .api("api/runs/start", Some(query.clone()), &mut host)
+            .await
+            .unwrap_err();
+        assert_eq!(failure.code, ErrorCode::Conflict);
+        assert_eq!(host.state["run-0"].0, oldest);
+        let history = peer.api("api/runs", None, &mut host).await.unwrap();
+        assert_eq!(history["total"], SLOTS);
+        let runs = history["runs"].as_array().unwrap();
+        assert_eq!(runs.len(), SLOTS);
+        assert_eq!(runs.last().unwrap()["id"], oldest["id"]);
+    }
+    let latest = peer
+        .api("api/runs/start", Some(query), &mut host)
+        .await
+        .unwrap();
+    drop(peer);
+    let mut peer = Peer::new().await;
+    let first = peer.api("api/runs", None, &mut host).await.unwrap();
+    assert_eq!(first["total"], SLOTS + 1);
+    assert_eq!(first["runs"][0]["id"], latest["run"]["id"]);
+    assert_eq!(first["runs"][0]["status"], "ready");
+    let second = peer
+        .api_query("api/runs", "page=2", None, &mut host)
+        .await
+        .unwrap();
+    assert_eq!(second["page"], 2);
+    let runs = second["runs"].as_array().unwrap();
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0]["id"], oldest["id"]);
+    let report = peer
+        .api("api/runs/get", Some(json!({"id": oldest["id"]})), &mut host)
+        .await
+        .unwrap();
+    assert_eq!(report["archived"], true);
+    assert_eq!(report["background_running"], false);
+    assert_eq!(report["run"], oldest);
+    assert!(host.executions.is_empty());
+}
+
+#[tokio::test]
+async fn history_at_capacity_rotates_only_after_the_new_run_is_saved() {
+    use codex_model_health_plugin::domain::SLOTS;
+
+    let mut peer = Peer::new().await;
+    let mut host = Host::default();
+    let template = peer.start(&mut host).await;
+    let mut entries = Vec::new();
+    for index in 0..128 {
+        let mut run = template.clone();
+        run["id"] = json!(format!("0-{}", index + 1));
+        run["updated_at"] = json!(index + 1);
+        run["status"] = json!("completed");
+        entries.push(json!({"id":run["id"],"updated_at":run["updated_at"],"slot":index}));
+        host.state.insert(format!("archived-{index}"), (run, 1));
+    }
+    host.state
+        .insert("index".into(), (json!({"entries":entries}), 1));
+    for slot in 0..SLOTS {
+        let mut run = template.clone();
+        run["id"] = json!(format!("{slot}-{}", 1000 + slot));
+        run["slot"] = json!(slot);
+        run["created_at"] = json!(1000 + slot);
+        run["updated_at"] = json!(1000 + slot);
+        run["status"] = json!("completed");
+        host.state.insert(format!("run-{slot}"), (run, 1));
+    }
+    let last_page = |page: &Value| page["runs"].as_array().unwrap().last().unwrap()["id"].clone();
+    let query = json!({"account_id":"account-b","request_model":"gpt-6-astra","claimed_model":"gpt-6-astra","tier":"low"});
+    host.fail_state_put_once = Some("run-0".into());
+    let failure = peer
+        .api("api/runs/start", Some(query.clone()), &mut host)
+        .await
+        .unwrap_err();
+    assert_eq!(failure.code, ErrorCode::Conflict);
+    let page = peer
+        .api_query("api/runs", "page=9", None, &mut host)
+        .await
+        .unwrap();
+    assert_eq!(page["total"], 144);
+    assert_eq!(last_page(&page), "0-1");
+
+    for oldest_id in ["0-2", "0-3"] {
+        peer.api("api/runs/start", Some(query.clone()), &mut host)
+            .await
+            .unwrap();
+        let page = peer
+            .api_query("api/runs", "page=9", None, &mut host)
+            .await
+            .unwrap();
+        assert_eq!(page["total"], 144);
+        assert_eq!(last_page(&page), oldest_id);
+    }
+    assert_eq!(host.state["archived-0"].0["id"], "1-1001");
+    assert!(host.executions.is_empty());
+}
+
+#[tokio::test]
+async fn history_lists_each_recent_update_even_when_creation_was_days_earlier() {
+    let mut peer = Peer::new().await;
+    let mut host = Host::default();
+    let template = peer.start(&mut host).await;
+    for slot in 0..8 {
+        let mut run = template.clone();
+        run["id"] = json!(format!("{slot}-{}", 100 + slot));
+        run["slot"] = json!(slot);
+        // Five current results, including a run created long before the other four.
+        run["created_at"] = json!(if slot == 4 { 1 } else { 100 + slot });
+        run["updated_at"] = json!(if slot <= 4 { 500 } else { 100 + slot });
+        run["status"] = json!("completed");
+        host.state.insert(format!("run-{slot}"), (run, 1));
+    }
+    let history = peer.api("api/runs", None, &mut host).await.unwrap();
+    assert_eq!(history["total"], 8);
+    let runs = history["runs"].as_array().unwrap();
+    assert_eq!(
+        runs.iter()
+            .take(5)
+            .map(|r| r["id"].as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["4-104", "3-103", "2-102", "1-101", "0-100"]
+    );
+}
+
 #[tokio::test]
 async fn parallel_accounts_overlap_keep_reports_separate_and_isolate_failures() {
     let mut peer = Peer::new().await;

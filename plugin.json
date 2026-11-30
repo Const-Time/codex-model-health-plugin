@@ -3,7 +3,7 @@
   "name": "model-health",
   "displayName": "账号模型体检",
   "publisher": "local",
-  "version": "0.11.2",
+  "version": "0.11.3",
   "description": "选择已有账号，使用 Meow 或 ModelTrace 检测模型行为指纹；独立插件，不改写账号或主服务",
   "license": "PolyForm-Noncommercial-1.0.0",
   "engines": {
@@ -75,6 +75,77 @@
       "migratesFrom": [
         1
       ]
+    },
+    {
+      "namespace": "history-index",
+      "schemaVersion": 1,
+      "schema": {
+        "type": "object",
+        "required": ["entries"],
+        "properties": {
+          "pending": { "type": "object", "required": ["id", "updated_at", "slot"] },
+          "entries": {
+            "type": "array",
+            "maxItems": 128,
+            "items": {
+              "type": "object",
+              "required": ["id", "updated_at", "slot"],
+              "properties": {
+                "id": { "type": "string", "maxLength": 100 },
+                "updated_at": { "type": "integer", "minimum": 0 },
+                "slot": { "type": "integer", "minimum": 0, "maximum": 128 }
+              }
+            }
+          }
+        }
+      },
+      "maximumRecords": 1,
+      "maximumBytes": 65536,
+      "maximumValueBytes": 32768
+    },
+    {
+      "namespace": "history-0",
+      "schemaVersion": 1,
+      "schema": {
+        "type": "object",
+        "required": ["id", "slot", "plan", "attempts", "status"]
+      },
+      "maximumRecords": 33,
+      "maximumBytes": 4194304,
+      "maximumValueBytes": 262144
+    },
+    {
+      "namespace": "history-1",
+      "schemaVersion": 1,
+      "schema": {
+        "type": "object",
+        "required": ["id", "slot", "plan", "attempts", "status"]
+      },
+      "maximumRecords": 32,
+      "maximumBytes": 4194304,
+      "maximumValueBytes": 262144
+    },
+    {
+      "namespace": "history-2",
+      "schemaVersion": 1,
+      "schema": {
+        "type": "object",
+        "required": ["id", "slot", "plan", "attempts", "status"]
+      },
+      "maximumRecords": 32,
+      "maximumBytes": 4194304,
+      "maximumValueBytes": 262144
+    },
+    {
+      "namespace": "history-3",
+      "schemaVersion": 1,
+      "schema": {
+        "type": "object",
+        "required": ["id", "slot", "plan", "attempts", "status"]
+      },
+      "maximumRecords": 32,
+      "maximumBytes": 4194304,
+      "maximumValueBytes": 262144
     },
     {
       "namespace": "schedule",
