@@ -42,6 +42,7 @@ with tempfile.TemporaryDirectory(prefix="model-health-smoke-") as directory:
             path.write_bytes(archive.extractfile(member).read())
             path.chmod(0o755 if member.mode & 0o111 else 0o644)
     manifest = json.loads((root / "plugin.json").read_text())
+    state_schemas = {ns["namespace"]: ns["schemaVersion"] for ns in manifest["state"]}
     for path, digest in manifest["package"]["files"].items():
         assert hashlib.sha256((root / path).read_bytes()).hexdigest() == digest, path
     assert (root / "bin/plugin").read_bytes()[:4] == b"\x7fELF"
@@ -187,21 +188,23 @@ with tempfile.TemporaryDirectory(prefix="model-health-smoke-") as directory:
         if method == "host.models.list":
             assert params["client_key_id"] == "smoke-key" and params["protocol"] == "openai"
             return {"models": ["gpt-6-astra"]}, b""
-        if method == "host.state.get":
-            assert params["namespace"] in ("runs", "schedule")
-            return {"record": host["state"].get(params["key"])}, b""
-        if method == "host.state.put":
-            assert params["namespace"] in ("runs", "schedule")
-            previous = host["state"].get(params["key"])
+        if method in ("host.state.get", "host.state.put"):
+            namespace = params["namespace"]
+            assert namespace in state_schemas, namespace
+            key = f'{namespace}/{params["key"]}'
+            previous = host["state"].get(key)
+            if method == "host.state.get":
+                return {"record": previous}, b""
             assert params["expected_version"] == (previous["version"] if previous else None)
             version = previous["version"] + 1 if previous else 1
-            host["state"][params["key"]] = {"value": params["value"], "version": version, "schema_version": 1}
+            host["state"][key] = {"value": params["value"], "version": version,
+                                  "schema_version": state_schemas[namespace]}
             return {"version": version}, b""
         if method == "host.model.execute_stream":
             assert continuous or modeltrace, "bootstrap must not execute a model"
             assert params["account_id"] == "smoke-account" and params["client_key_id"] == "smoke-key"
             assert params["provider"] == "openai" and params["protocol"] == "openai" and params["model"] == "gpt-6-astra"
-            assert any(r["value"]["inflight"] and r["value"]["attempts"][-1]["status"] == "pending" for r in host["state"].values())
+            assert any(r["value"].get("inflight") and r["value"]["attempts"][-1]["status"] == "pending" for r in host["state"].values())
             body = json.loads(payload)
             assert body["stream"] is True and body["store"] is False
             if host["numeric"]:
