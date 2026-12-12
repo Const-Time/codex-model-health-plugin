@@ -22,7 +22,19 @@ export interface UpstreamCheck { method: Method; status: 'identical' | 'ahead' |
 export interface Bootstrap { maximum_concurrent_accounts?: number; scheduled_detection_supported?: boolean; background_supported: boolean; catalog: Catalog; sources: UpstreamSource[]; accounts: {id: string; enabled?: boolean; name: string; email?: string | null; plan: string | null}[]; keys: {id: string; name: string; enabled: boolean}[] }
 interface ReportBase { valid_samples: number; planned_samples: number; reasons: string[] }
 export interface MeowReport extends ReportBase { method?: 'meow'; verdict: 'match' | 'mismatch' | 'insufficient'; model: string | null; matches: Record<string, number>; thresholds: Record<string, number>; quality_status: string }
-export interface ModelTraceReport extends ReportBase { method: 'modeltrace'; verdict: 'attributed' | 'insufficient'; analysis: null | { prediction_name: string; family_prediction_name: string; results: {model: string; display_name: string; probability: number}[]; family_probabilities: {family: string; display_name: string; probability: number}[] } }
+export interface ModelTraceReport extends ReportBase {
+  method: 'modeltrace'
+  verdict: 'attributed' | 'insufficient' | 'rejected'
+  analysis: null | {
+    prediction_name: string
+    accepted_model_name?: string
+    reject_reason_zh?: string | null
+    unknown_probability?: number
+    family_prediction_name: string
+    results: {model: string; display_name: string; probability: number}[]
+    family_probabilities: {family: string; display_name: string; probability: number}[]
+  }
+}
 export type Report = MeowReport | ModelTraceReport
 export interface Attempt { job_id: string; status: string; error?: string | null; category?: string; answer?: string; answer_truncated?: boolean; request_id?: string | null; response_id?: string | null; usage?: {input_tokens?: number | null; output_tokens?: number | null} }
 export type Status = 'ready' | 'running' | 'paused' | 'completed' | 'stopped'

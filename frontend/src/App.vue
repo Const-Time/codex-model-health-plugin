@@ -165,9 +165,12 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
           <div class="form-grid">
             <div class="field col-span-full"><label id="method-label">检测方法</label><BaseSegmented v-model="method" aria-labelledby="method-label" label="检测方法" :options="methodOptions" :disabled="loading || pumping || action" /></div>
             <div class="field"><label id="account-label">检测账号</label><BaseSelect v-model="account" aria-labelledby="account-label" :options="accountOptions" :disabled="loading || pumping" placeholder="选择已有账号" filterable /></div>
-            <div class="field"><label id="model-label">请求模型</label><ModelSelect v-model="model" label="请求模型" :models="models" :disabled="loading || pumping" /><p class="muted text-cp-xs m-0">请选择账号支持的模型；也可输入自定义模型。请求模型和对照基线独立选择。</p></div>
+            <div class="field">
+              <label id="model-label">请求模型</label>
+              <ModelSelect v-model="model" label="请求模型" :models="models" :catalog="catalog" :disabled="loading || pumping" />
+              <p class="muted text-cp-xs m-0">优先列出 Codex 模型。请选择账号支持的型号，也可自定义。</p>
+            </div>
             <div v-if="method === 'meow'" class="field"><label id="claimed-label">对照基线</label><BaseSelect v-model="claimed" aria-labelledby="claimed-label" :options="catalog?.models.map(m=>({value:m.id,label:m.label || m.id})) ?? []" :disabled="loading || pumping" placeholder="选择要核对的模型" /></div>
-            <p v-if="model === 'gpt-6.1-terra'" class="col-span-full muted text-cp-xs m-0">上游暂无 6.1 Terra 专属基线，报告仅表示与现有候选的行为相似度。</p>
           </div>
           <div class="start-row"><p class="muted text-cp-xs">{{ count }} 个样本 · 最多 {{ count + Math.ceil(count/2) }} 次请求（含重试）<br>使用账号的真实上游额度，不扣用户 Key 额度；每次仅检测一个请求。</p><BaseButton variant="primary" :disabled="!canStart" :loading="starting" @click="start"><Play class="size-4" />开始检测</BaseButton></div>
         </template>
@@ -175,7 +178,7 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
     <BaseCard v-if="panel === 'help' && !reportOpen">
         <template #header><div class="flex items-center gap-2"><Fingerprint class="size-5 text-cp-text-secondary" /><h2>如何理解结果</h2></div></template>
         <template #body>
-          <div class="explanation"><p>这里比较的是<span class="text-cp-text font-emphasis">模型行为指纹</span>，不是智商分数，也不是模型身份认证</p><ul><li><Check class="size-4" /><span>锁定所选账号，由主服务使用其原有代理和凭据发送</span></li><li><Check class="size-4" /><span>错误、拒答和截断不算模型答错，失败后自动暂停</span></li><li><Check class="size-4" /><span>切换菜单或关闭浏览器后仍由宿主持续检测；失败暂停，手动继续</span></li></ul><div class="baseline-meta"><span>检测引擎</span><strong>{{ methodText(method) }} {{ catalog?.engine_version ?? '—' }}</strong><span>基线版本</span><strong>{{ catalog?.version ?? '—' }}</strong></div><p v-if="method === 'modeltrace'" class="text-cp-xs mb-0">概率只在候选库内比较，库外模型也会归到最接近的候选，不代表真实身份概率</p><p v-else class="text-cp-xs mb-0">Meow 使用 GPT 行为基线，检测不会自动调整账号、路由或额度</p></div>
+          <div class="explanation"><p>这里比较的是<span class="text-cp-text font-emphasis">模型行为指纹</span>，不是智商分数，也不是模型身份认证</p><ul><li><Check class="size-4" /><span>锁定所选账号，由主服务使用其原有代理和凭据发送</span></li><li><Check class="size-4" /><span>错误、拒答和截断不算模型答错，失败后自动暂停</span></li><li><Check class="size-4" /><span>切换菜单或关闭浏览器后仍由宿主持续检测；失败暂停，手动继续</span></li></ul><div class="baseline-meta"><span>检测引擎</span><strong>{{ methodText(method) }} {{ catalog?.engine_version ?? '—' }}</strong><span>基线版本</span><strong>{{ catalog?.version ?? '—' }}</strong></div><p v-if="method === 'modeltrace'" class="text-cp-xs mb-0">ModelTrace 在有效样本齐全后判断模型归属。候选优势不足时，报告会显示未归因</p><p v-else class="text-cp-xs mb-0">Meow 使用 GPT 行为基线，检测不会自动调整账号、路由或额度</p></div>
           <SourceUpdates v-if="bootstrap" :sources="bootstrap.sources" />
         </template>
     </BaseCard>
@@ -196,8 +199,8 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
         <p v-if="lastError" class="sample-error" role="status">最近一次异常：{{ lastError }}</p>
         <div class="flex flex-wrap justify-between items-center gap-3 mt-5 mb-4"><BaseSegmented v-model="reportView" label="报告视图" :options="[{value:'fingerprint',label:'指纹报告'},{value:'samples',label:'请求明细'}]" /><span class="muted text-cp-xs">{{ formatTime(run.updated_at) }} 更新 · {{ run.key_name }}</span></div>
         <div v-if="reportView === 'fingerprint'" class="report-grid">
-          <div><p class="text-cp-sm font-emphasis mt-0">{{ traceReport ? '前 5 候选 · 库内相对概率' : '候选相对匹配度' }} <span class="muted font-normal">（不是正确率）</span></p><p v-if="!candidates.length" class="muted">还没有有效样本</p><div v-for="[name,value] in candidates" :key="name" class="candidate"><div class="flex justify-between gap-3 text-cp-sm"><span class="break-all">{{ name === 'other_known_external' ? '其他 / 未建模行为' : name }}</span><span class="font-mono">{{ (value*100).toFixed(1) }}%</span></div><div class="candidate-track"><div :style="{width:`${Math.max(0,Math.min(100,value*100))}%`}" /></div><p v-if="run.report.method !== 'modeltrace'" class="muted text-cp-xs mt-1 mb-0">判定阈值 {{ ((run.report.thresholds[name] ?? 0)*100).toFixed(1) }}%</p></div><div v-if="traceReport?.analysis" class="baseline-meta"><template v-for="family in traceReport.analysis.family_probabilities" :key="family.family"><span>{{ family.display_name }} 家族</span><strong>{{ (family.probability*100).toFixed(1) }}%</strong></template></div></div>
-          <div class="report-note"><ShieldCheck class="size-5 mb-3 text-cp-text-secondary" /><strong>{{ verdict(run.report,run.status) }}</strong><p v-if="run.report.reasons.length">{{ run.report.reasons.map(r=>reasonText[r] || r).join('，') }}</p><p v-if="traceReport">ModelTrace 在冻结的统一候选库内比较，库外模型也会被归到现有候选，结果不是模型身份认证</p><p v-else-if="!run.report.reasons.length">结果仅针对本次账号、请求模型与冻结的基线，建议同条件复测后再判断是否存在持续偏移</p><p>请求模型可能经过主项目的模型映射或中间件，报告反映这条实际链路的行为</p><p class="text-cp-xs mb-1">{{ methodText(run.plan.method) }} · {{ run.plan.version }} · 冻结基线 SHA-256</p><code class="baseline-hash">{{ run.plan.hash }}</code></div>
+          <div><p class="text-cp-sm font-emphasis mt-0">{{ traceReport ? '前 5 候选 · 模型归因概率' : '候选相对匹配度' }} <span class="muted font-normal">（不是正确率）</span></p><p v-if="!candidates.length" class="muted">还没有有效样本</p><div v-for="[name,value] in candidates" :key="name" class="candidate"><div class="flex justify-between gap-3 text-cp-sm"><span class="break-all">{{ name === 'other_known_external' ? '其他 / 未建模行为' : name }}</span><span class="font-mono">{{ (value*100).toFixed(1) }}%</span></div><div class="candidate-track"><div :style="{width:`${Math.max(0,Math.min(100,value*100))}%`}" /></div><p v-if="run.report.method !== 'modeltrace'" class="muted text-cp-xs mt-1 mb-0">判定阈值 {{ ((run.report.thresholds[name] ?? 0)*100).toFixed(1) }}%</p></div><div v-if="traceReport?.analysis" class="baseline-meta"><template v-if="traceReport.analysis.unknown_probability != null"><span>库外概率</span><strong>{{ (traceReport.analysis.unknown_probability * 100).toFixed(1) }}%</strong></template><template v-for="family in traceReport.analysis.family_probabilities" :key="family.family"><span>{{ family.display_name }} 家族</span><strong>{{ (family.probability*100).toFixed(1) }}%</strong></template></div></div>
+          <div class="report-note"><ShieldCheck class="size-5 mb-3 text-cp-text-secondary" /><strong>{{ verdict(run.report,run.status) }}</strong><p v-if="run.report.reasons.length">{{ run.report.reasons.map(r=>reasonText[r] || r).join('，') }}</p><p v-if="traceReport?.verdict === 'rejected'">{{ traceReport.analysis?.reject_reason_zh || '候选优势未达到归因阈值' }}</p><p v-if="traceReport">报告基于本次回答及冻结的候选库，供比较模型行为</p><p v-else-if="!run.report.reasons.length">结果仅针对本次账号、请求模型与冻结的基线，建议同条件复测后再判断是否存在持续偏移</p><p>请求模型可能经过主项目的模型映射或中间件，报告反映这条实际链路的行为</p><p class="text-cp-xs mb-1">{{ methodText(run.plan.method) }} · {{ run.plan.version }} · 冻结基线 SHA-256</p><code class="baseline-hash">{{ run.plan.hash }}</code></div>
         </div>
         <template v-else>
           <div class="desktop-records">
@@ -247,12 +250,12 @@ onScopeDispose(() => { disposed = true; clearTimeout(pollTimer) })
             </dl>
             <footer><BaseButton size="sm" :disabled="action" :aria-label="'查看 ' + row.account_name + ' 的检测报告'" @click="openRun(row.id)">查看报告 <ArrowRight class="size-4" /></BaseButton></footer>
           </article>
+        </div>
         <nav v-if="historyPages > 1" class="flex flex-wrap items-center justify-end gap-2 pt-3" aria-label="检测历史分页">
           <BaseButton size="sm" :disabled="historyLoading || historyPage === 1" @click="loadHistory(historyPage - 1)">上一页</BaseButton>
           <span class="muted text-cp-sm" aria-live="polite">{{ historyPage }} / {{ historyPages }}</span>
           <BaseButton size="sm" :disabled="historyLoading || historyPage >= historyPages" @click="loadHistory(historyPage + 1)">下一页</BaseButton>
         </nav>
-        </div>
       </template>
     </BaseCard>
   </main>

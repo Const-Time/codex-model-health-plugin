@@ -287,6 +287,9 @@ struct Host {
     numeric_answer: bool,
     no_scheduled_support: bool,
     serial_host: bool,
+    maximum_concurrent_accounts: Option<usize>,
+    account_ids: Vec<String>,
+    capacity_error: Option<gateway_plugin_sdk::SendState>,
     fail_account: Option<String>,
     callbacks: Vec<String>,
     http: VecDeque<(u16, Vec<u8>)>,
@@ -394,6 +397,12 @@ impl Host {
             "host.auth.list" => {
                 assert_eq!(params, json!({}));
                 let query: Value = serde_json::from_slice(&payload).unwrap();
+                if !self.account_ids.is_empty() {
+                    let accounts: Vec<_> =
+                        self.account_ids.iter().map(|id| self.account(id)).collect();
+                    let body = json!({"accounts":accounts,"next_cursor":null});
+                    return Ok((json!({}), serde_json::to_vec(&body).unwrap()));
+                }
                 let next = query["cursor"].is_null();
                 let body = json!({"accounts":[self.account(if next {"account-a"} else {"account-b"})],"next_cursor":if next || self.repeat_cursor {json!("account-a")}else{Value::Null}});
                 Ok((json!({}), serde_json::to_vec(&body).unwrap()))
@@ -409,7 +418,7 @@ impl Host {
             "host.account.probe.capabilities" => metadata(if self.serial_host {
                 json!({"scheduled_detection":true})
             } else {
-                json!({"scheduled_detection":!self.no_scheduled_support,"maximum_concurrent_accounts":3})
+                json!({"scheduled_detection":!self.no_scheduled_support,"maximum_concurrent_accounts":self.maximum_concurrent_accounts.unwrap_or(3)})
             }),
             "host.account.probe" => {
                 assert!(self.state.values().any(|(v, _)| {
@@ -422,6 +431,11 @@ impl Host {
                     self.fail || self.fail_account.as_deref() == params["account_id"].as_str();
                 self.executions.push(params);
                 self.bodies.push(serde_json::from_slice(&payload).unwrap());
+                if let Some(state) = self.capacity_error {
+                    let mut fault = PluginFault::new(ErrorCode::Capacity, "fixture full");
+                    fault.send_state = state;
+                    return Err(fault);
+                }
                 if fails {
                     let mut fault = PluginFault::new(ErrorCode::Upstream, "fixture");
                     fault.http_status = Some(429);
@@ -602,7 +616,7 @@ async fn run_account_name_prefers_trimmed_email_and_falls_back_to_name() {
 }
 
 const MEOW_SHA: &str = "dc608d5c097abf96575d5b34f49952ddbd27c281";
-const TRACE_SHA: &str = "6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2";
+const TRACE_SHA: &str = "09a0ae5009d943aa6cb5dd3c914b83b7e70826ac";
 
 fn github_reply(host: &mut Host, status: u16, body: Value) {
     host.http
@@ -911,13 +925,13 @@ async fn modeltrace_uses_same_host_path_and_resumes_frozen_plan() {
         .await
         .unwrap();
     assert_eq!(saved["run"]["status"], "completed");
-    assert_eq!(saved["run"]["report"]["verdict"], "attributed");
+    assert_eq!(saved["run"]["report"]["verdict"], "rejected");
     assert_eq!(
         saved["run"]["report"]["analysis"]["results"]
             .as_array()
             .unwrap()
             .len(),
-        18
+        22
     );
     let history = peer.api("api/runs", None, &mut host).await.unwrap();
     assert_eq!(history["runs"][0]["method"], "modeltrace");
@@ -1545,6 +1559,176 @@ async fn history_lists_each_recent_update_even_when_creation_was_days_earlier() 
 }
 
 #[tokio::test]
+async fn only_unsent_capacity_refusals_preserve_scheduled_attempts() {
+    use gateway_plugin_sdk::SendState;
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        capacity_error: Some(SendState::NotSent),
+        numeric_answer: true,
+        ..Host::default()
+    };
+    peer.api(
+        "api/schedule",
+        Some(detection_input("modeltrace")),
+        &mut host,
+    )
+    .await
+    .unwrap();
+    due(&mut host);
+    peer.reconcile(&mut host).await;
+    for _ in 0..3 {
+        peer.reconcile(&mut host).await;
+    }
+    let entry = &host.state["settings"].0["accounts"][0];
+    assert_eq!(entry["status"], "running");
+    assert_eq!(entry["failures"], 0);
+    let run = &host.state["run-0"].0;
+    assert_eq!(run["status"], "ready");
+    assert!(run["inflight"].is_null());
+    assert_eq!(run["attempts"], json!([]));
+    host.capacity_error = Some(SendState::Ambiguous);
+    peer.reconcile(&mut host).await;
+    assert_eq!(host.state["run-0"].0["attempts"][0]["status"], "error");
+    assert_eq!(host.state["settings"].0["accounts"][0]["failures"], 1);
+    host.capacity_error = None;
+    peer.reconcile(&mut host).await;
+    assert_eq!(host.state["run-0"].0["attempts"][1]["status"], "ok");
+    assert_eq!(host.bodies.len(), 5);
+    assert!(host.bodies.iter().all(|body| body == &host.bodies[0]));
+}
+
+#[tokio::test]
+async fn short_probes_wait_for_a_free_slot_without_pausing_the_account() {
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        capacity_error: Some(gateway_plugin_sdk::SendState::NotSent),
+        ..Host::default()
+    };
+    let mut config = schedule_input();
+    config["account_ids"] = json!(["account-a"]);
+    peer.api("api/schedule", Some(config), &mut host)
+        .await
+        .unwrap();
+    for _ in 0..3 {
+        due(&mut host);
+        peer.reconcile(&mut host).await;
+        let entry = &host.state["settings"].0["accounts"][0];
+        assert_eq!(entry["failures"], 0);
+        assert!(entry["pending"].is_null());
+        assert_eq!(entry["status"], "waiting");
+    }
+    host.capacity_error = None;
+    due(&mut host);
+    peer.reconcile(&mut host).await;
+    assert_eq!(host.state["settings"].0["accounts"][0]["status"], "ok");
+}
+
+#[tokio::test]
+async fn sixteen_scheduled_detections_overlap_and_the_next_account_reuses_a_slot() {
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        maximum_concurrent_accounts: Some(16),
+        account_ids: (0..17).map(|i| format!("account-{i}")).collect(),
+        numeric_answer: true,
+        ..Host::default()
+    };
+    let mut config = detection_input("modeltrace");
+    config["model"] = json!("gpt-6.3-astra");
+    config["account_ids"] = json!(host.account_ids);
+    config["concurrency"] = json!(16);
+    let saved = peer
+        .api("api/schedule", Some(config), &mut host)
+        .await
+        .unwrap();
+    assert_eq!(saved["concurrency"], 16);
+    due(&mut host);
+    host.callbacks.clear();
+    peer.reconcile(&mut host).await;
+    assert!(
+        !host
+            .callbacks
+            .iter()
+            .any(|method| method == "host.auth.list")
+    );
+    let entries = host.state["settings"].0["accounts"].as_array().unwrap();
+    let runs: std::collections::BTreeSet<_> = entries
+        .iter()
+        .filter_map(|e| e["run_id"].as_str())
+        .collect();
+    assert_eq!(runs.len(), 16);
+    assert_eq!(entries[16]["status"], "waiting");
+    for _ in 0..3 {
+        // The fixture withholds every reply until all 16 distinct requests arrive.
+        peer.reconcile_parallel(&mut host, 16).await;
+    }
+    assert!(
+        host.executions
+            .iter()
+            .all(|params| params["model"] == "gpt-6.3-astra")
+    );
+    assert!(
+        host.bodies
+            .iter()
+            .all(|body| body["model"] == "gpt-6.3-astra")
+    );
+    assert_eq!(host.executions.len(), 48);
+    let entries = host.state["settings"].0["accounts"].as_array().unwrap();
+    assert!(
+        entries[..16]
+            .iter()
+            .all(|e| e["status"] == "ok" && e["failures"] == 0)
+    );
+    peer.reconcile(&mut host).await;
+    peer.reconcile_parallel(&mut host, 1).await;
+    assert_eq!(host.executions.last().unwrap()["account_id"], "account-16");
+}
+
+#[tokio::test]
+async fn parallel_short_probes_obey_host_limits_and_reject_out_of_range_settings() {
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        maximum_concurrent_accounts: Some(100),
+        account_ids: (0..20).map(|i| format!("account-{i}")).collect(),
+        ..Host::default()
+    };
+    let boot = peer.api("api/bootstrap", None, &mut host).await.unwrap();
+    assert_eq!(boot["maximum_concurrent_accounts"], 16);
+    let new_plan = peer.api("api/schedule", None, &mut host).await.unwrap();
+    assert_eq!(new_plan["concurrency"], 8);
+    assert_eq!(new_plan["enabled"], false);
+    let mut config = schedule_input();
+    config["account_ids"] = json!(host.account_ids);
+    for invalid in [0, 17] {
+        config["concurrency"] = json!(invalid);
+        assert!(
+            peer.api("api/schedule", Some(config.clone()), &mut host)
+                .await
+                .is_err()
+        );
+    }
+    assert!(host.state.is_empty());
+    config["concurrency"] = json!(16);
+    peer.api("api/schedule", Some(config), &mut host)
+        .await
+        .unwrap();
+    due(&mut host);
+    peer.reconcile_parallel(&mut host, 16).await;
+    host.maximum_concurrent_accounts = Some(3);
+    peer.reconcile_parallel(&mut host, 3).await;
+    host.maximum_concurrent_accounts = Some(0);
+    peer.reconcile_parallel(&mut host, 1).await;
+    assert_eq!(host.executions.len(), 20);
+    assert_eq!(host.state["settings"].0["concurrency"], 16);
+    assert!(
+        host.state["settings"].0["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["status"] == "ok" && e["failures"] == 0)
+    );
+}
+
+#[tokio::test]
 async fn parallel_accounts_overlap_keep_reports_separate_and_isolate_failures() {
     let mut peer = Peer::new().await;
     let mut host = Host {
@@ -1762,7 +1946,7 @@ async fn scheduled_modeltrace_completes_report_without_browser_or_key() {
         .unwrap();
     assert_eq!(result["run"]["status"], "completed", "{result}");
     assert_eq!(result["run"]["report"]["valid_samples"], 3);
-    assert_eq!(result["run"]["report"]["verdict"], "attributed");
+    assert_eq!(result["run"]["report"]["verdict"], "rejected");
     assert_eq!(result["background_running"], false);
     assert_eq!(host.state["settings"].0["accounts"][0]["status"], "ok");
     assert!(host.state["settings"].0["active_account"].is_null());
@@ -2084,7 +2268,7 @@ async fn schedule_schema_upgrade_preserves_legacy_due_times_and_uncertain_marker
     peer.send(Frame {
         message: Message::Call { id, method: "plugin.state.migrate".into(),
             context: CallContext { request:None,call_id:id,instance_id:"test".into(),generation:1,incarnation:"test".into(),stage:Stage::Configuration,timeout_ms:30000,resource_stream:false,resource_scope_id:"scope".into(),request_id:None,attempt_id:None,account_id:None,credential_revision:None }, params:json!({}) },
-        payload: serde_json::to_vec(&json!({"namespace":"schedule","from_schema_version":1,"to_schema_version":4,"records":[{"key":"settings","version":7,"value":legacy}]})).unwrap(),
+        payload: serde_json::to_vec(&json!({"namespace":"schedule","from_schema_version":1,"to_schema_version":5,"records":[{"key":"settings","version":7,"value":legacy}]})).unwrap(),
     }).await;
     let response = peer.receive().await;
     assert!(matches!(response.message, Message::Result { .. }));

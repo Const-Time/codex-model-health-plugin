@@ -111,6 +111,22 @@ impl Run {
         self.status = Status::Running;
         Ok(())
     }
+    pub(crate) fn release_unsent(&mut self, job: &str) -> Result<(), PluginFault> {
+        if self.inflight.as_deref() != Some(job)
+            || !self
+                .attempts
+                .last()
+                .is_some_and(|a| a["status"] == "pending" && a["job_id"] == job)
+        {
+            return Err(invalid("待发送的检测题目已变化"));
+        }
+        self.attempts.pop();
+        self.inflight = None;
+        if self.status == Status::Running {
+            self.status = Status::Ready;
+        }
+        Ok(())
+    }
     pub fn finish_attempt(&mut self, mut result: Value) -> Result<(), PluginFault> {
         let job = self
             .inflight

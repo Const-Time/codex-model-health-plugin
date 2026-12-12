@@ -230,10 +230,15 @@ async fn dispatch(
     }
     match route {
         ("POST", "api/schedule/preview") => reply(crate::schedule::preview(input(&call)?)?),
-        ("GET", "api/schedule") => reply(
-            serde_json::to_value(crate::schedule::read(&call.host).await?.0)
-                .map_err(|_| invalid("计划编码失败"))?,
-        ),
+        ("GET", "api/schedule") => {
+            let (mut plan, version) = crate::schedule::read(&call.host).await?;
+            if version.is_none() {
+                plan.concurrency = plan
+                    .concurrency
+                    .min(host::diagnostic_concurrency(&call.host).await);
+            }
+            reply(serde_json::to_value(plan).map_err(|_| invalid("计划编码失败"))?)
+        }
         ("POST", "api/schedule") => reply(
             serde_json::to_value(crate::schedule::save(service, &call.host, input(&call)?).await?)
                 .map_err(|_| invalid("计划编码失败"))?,
@@ -316,11 +321,21 @@ pub(crate) async fn create_run(
     query: Start,
     scheduled: bool,
 ) -> Result<Run, PluginFault> {
-    let account = host::accounts(host)
-        .await?
-        .into_iter()
-        .find(|a| a.account_id == query.account_id)
-        .ok_or_else(|| invalid("请选择已启用的 OpenAI 账号"))?;
+    // A scheduled batch already selected its targets. Avoid paginating the whole
+    // directory for every account when many runs start in the same tick.
+    let account = if scheduled {
+        let account = host::runtime_account(host, &query.account_id).await?;
+        if account.account_id != query.account_id || account.provider_id != "openai" {
+            return Err(invalid("定时检测账号已删除或平台发生变化"));
+        }
+        account
+    } else {
+        host::accounts(host)
+            .await?
+            .into_iter()
+            .find(|a| a.account_id == query.account_id)
+            .ok_or_else(|| invalid("请选择可用的 OpenAI 账号"))?
+    };
     // Keep already-open older pages and historical runs on their original billing authority.
     let legacy_key = if query.key_id.is_empty() {
         None
@@ -369,7 +384,12 @@ pub(crate) async fn create_run(
                 .min_by_key(|(r, _)| (r.created_at, r.slot))
                 .map(|(r, _)| r.slot)
         })
-        .ok_or_else(|| invalid("已有 16 个未结束任务，请先结束一个任务"))?;
+        .ok_or_else(|| {
+            PluginFault::new(
+                ErrorCode::Capacity,
+                format!("已有 {SLOTS} 个未结束任务，请先结束一个任务"),
+            )
+        })?;
     let previous = live.iter().find(|(r, _)| r.slot == slot);
     let account_identity = host::account_identity(&account);
     let mut run = Run {
@@ -508,6 +528,18 @@ pub(crate) async fn step_reserved(
                 json!({"status":"error","error":excerpt(&error.message),"request_id":request_id})
             }
         },
+        Err(error) if snapshot.scheduled && host::capacity_unavailable(&error.fault) => {
+            let _lock = service.state.lock().await;
+            let (mut latest, version) = find(host, id).await?;
+            latest.release_unsent(&job)?;
+            host::write(host, &latest, Some(version)).await?;
+            // A pause/stop may have been saved while we awaited the host.
+            return if latest.status == Status::Ready {
+                Err(error.fault)
+            } else {
+                Ok(latest)
+            };
+        }
         Err(error) => {
             json!({"status":"error","error":excerpt(&error.fault.message),"request_id":error.request_id})
         }

@@ -8,6 +8,10 @@ mod timing;
 pub(crate) use detection::Detection;
 use timing::Timing;
 
+// Each concurrently running full detection needs its own durable run slot.
+pub(crate) const MAX_CONCURRENT_ACCOUNTS: usize = crate::domain::SLOTS;
+const DEFAULT_CONCURRENCY: usize = 8;
+
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(crate) struct Schedule {
     pub enabled: bool,
@@ -37,6 +41,15 @@ pub(crate) struct Entry {
     #[serde(default)]
     pub failures: u8,
 }
+
+impl Entry {
+    fn wait_for_capacity(&mut self) {
+        self.status = "waiting".into();
+        self.next_at = now_ms() + 30_000;
+        self.message = "暂无空闲检测名额，稍后继续".into();
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct Configure {
@@ -86,8 +99,8 @@ pub(crate) fn migrate(input: StateMigrationRequest) -> Result<StateMigrationResu
         });
     }
     if input.namespace != "schedule"
-        || ![1, 2, 3].contains(&input.from_schema_version)
-        || input.to_schema_version != 4
+        || !(1..=4).contains(&input.from_schema_version)
+        || input.to_schema_version != 5
     {
         return Err(invalid("不支持此计划状态迁移"));
     }
@@ -95,6 +108,11 @@ pub(crate) fn migrate(input: StateMigrationRequest) -> Result<StateMigrationResu
     for record in input.records {
         if record.key != "settings" {
             return Err(invalid("计划状态键无效"));
+        }
+        // v5 only widens the upper bound. Keep v4 settings and pending work verbatim.
+        if input.from_schema_version == 4 {
+            changes.push(StateMigrationChange::Keep { key: record.key });
+            continue;
         }
         let mut value = record.value;
         if !value.is_object() {
@@ -149,7 +167,7 @@ pub(crate) async fn read(host: &HostClient) -> Result<(Schedule, Option<u64>), P
         None => Ok((
             Schedule {
                 interval_minutes: 360,
-                concurrency: 2,
+                concurrency: DEFAULT_CONCURRENCY,
                 detection: Detection::new_detection(),
                 ..Schedule::default()
             },
@@ -180,8 +198,10 @@ pub(crate) async fn save(
     host: &HostClient,
     input: Configure,
 ) -> Result<Schedule, PluginFault> {
-    if !(1..=3).contains(&input.concurrency) {
-        return Err(invalid("并行账号数必须为 1–3"));
+    if !(1..=MAX_CONCURRENT_ACCOUNTS).contains(&input.concurrency) {
+        return Err(invalid(format!(
+            "并行账号数必须为 1–{MAX_CONCURRENT_ACCOUNTS}"
+        )));
     }
     if !(60..=10080).contains(&input.interval_minutes)
         || input.account_ids.len() > 50
@@ -306,7 +326,7 @@ pub(crate) async fn tick(service: &Service, host: &HostClient) -> Result<(), Plu
     };
     // Older hosts remain serial instead of consuming retry budgets on local capacity errors.
     let maximum = host::diagnostic_concurrency(host).await;
-    let targets = {
+    let (targets, full) = {
         let _lock = service.state.lock().await;
         let (mut plan, version) = read(host).await?;
         if !plan.detection.is_full() && plan.accounts.iter().any(|e| e.pending.is_some()) {
@@ -319,28 +339,23 @@ pub(crate) async fn tick(service: &Service, host: &HostClient) -> Result<(), Plu
             write(host, &plan, version).await?;
             return Ok(());
         }
-        let mut targets = select_targets(&plan, now_ms());
-        targets.truncate(maximum);
-        targets
+        (
+            select_targets(&plan, now_ms(), maximum),
+            plan.detection.is_full(),
+        )
     };
-    let execute = |index: usize| {
-        let id = targets.get(index);
-        async move {
-            let Some(id) = id else {
-                return Ok(());
-            };
-            if read(host).await?.0.detection.is_full() {
-                detection::tick_reserved(service, host, id).await
-            } else {
-                tick_short(service, host, id).await
-            }
+    // Do not short-circuit on one error or leave detached work after cancellation.
+    let results = futures_util::future::join_all(targets.iter().map(|id| async move {
+        if full {
+            detection::tick_reserved(service, host, id).await
+        } else {
+            tick_short(service, host, id).await
         }
-    };
-    // Join every admitted account, even if another fails. No detached requests or hidden queue.
-    let (a, b, c) = tokio::join!(execute(0), execute(1), execute(2));
-    a.and(b).and(c)
+    }))
+    .await;
+    results.into_iter().collect()
 }
-fn select_targets(plan: &Schedule, now: u64) -> Vec<String> {
+fn select_targets(plan: &Schedule, now: u64, maximum: usize) -> Vec<String> {
     if !plan.enabled {
         return vec![];
     }
@@ -352,7 +367,11 @@ fn select_targets(plan: &Schedule, now: u64) -> Vec<String> {
     entries.sort_by_key(|e| (e.status != "running", e.next_at));
     entries
         .into_iter()
-        .take(plan.concurrency.clamp(1, 3))
+        .take(
+            plan.concurrency
+                .min(maximum)
+                .clamp(1, MAX_CONCURRENT_ACCOUNTS),
+        )
         .map(|e| e.account_id.clone())
         .collect()
 }
@@ -364,7 +383,7 @@ async fn tick_short(
     let (id, operation, model) = {
         let _lock = service.state.lock().await;
         let (mut plan, version) = read(host).await?;
-        if !plan.enabled {
+        if !plan.enabled || plan.detection.is_full() {
             return Ok(());
         }
         let now = now_ms();
@@ -449,6 +468,10 @@ async fn tick_short(
             }
             entry.message = "收到空回答或截断结果，已暂停；不能据此判断风控".into();
         }
+        Err(error) if host::capacity_unavailable(&error) => {
+            entry.wait_for_capacity();
+            return write(host, &plan, version).await;
+        }
         Err(error) => {
             entry.failures = entry.failures.saturating_add(1);
             entry.status = if entry.failures < 3 {
@@ -492,7 +515,7 @@ mod tests {
     #[test]
     fn parallel_migration_preserves_in_progress_run_and_legacy_serial_limit() {
         let legacy = json!({"enabled":true,"model":"model","interval_minutes":360,"timing":{"mode":"daily","cron":"0 9 * * *","daily_time":"09:00","timezone":"Asia/Shanghai"},"detection":{"method":"modeltrace","tier":"fixed","claimed_model":"unified"},"active_account":"a","accounts":[{"account_id":"a","name":"name","next_at":123,"status":"running","checked_at":99,"message":"1/3","pending":null,"run_id":"0-123","failures":1}]});
-        let request=serde_json::from_value(json!({"namespace":"schedule","from_schema_version":3,"to_schema_version":4,"records":[{"key":"settings","version":8,"value":legacy}]})).unwrap();
+        let request=serde_json::from_value(json!({"namespace":"schedule","from_schema_version":3,"to_schema_version":5,"records":[{"key":"settings","version":8,"value":legacy}]})).unwrap();
         let result = serde_json::to_value(migrate(request).unwrap()).unwrap();
         let migrated = &result["changes"][0]["value"];
         assert_eq!(migrated["accounts"], legacy["accounts"]);
@@ -503,19 +526,49 @@ mod tests {
     }
 
     #[test]
+    fn v4_plan_is_kept_verbatim_and_manifest_matches_the_runtime_limit() {
+        let manifest: serde_json::Value =
+            serde_json::from_str(include_str!("../../plugin.json")).unwrap();
+        let schedule = manifest["state"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|ns| ns["namespace"] == "schedule")
+            .unwrap();
+        assert_eq!(schedule["schemaVersion"], 5);
+        assert_eq!(schedule["migratesFrom"], json!([1, 2, 3, 4]));
+        assert_eq!(
+            schedule["schema"]["properties"]["concurrency"]["maximum"],
+            MAX_CONCURRENT_ACCOUNTS
+        );
+        let request = serde_json::from_value(json!({
+            "namespace":"schedule","from_schema_version":4,"to_schema_version":5,
+            "records":[{"key":"settings","version":8,"value":{
+                "concurrency":3,"accounts":[{"account_id":"a","status":"running","run_id":"1-123","pending":"pending"}]
+            }}]
+        })).unwrap();
+        let result = serde_json::to_value(migrate(request).unwrap()).unwrap();
+        assert_eq!(
+            result["changes"],
+            json!([{"key":"settings","action":"keep"}])
+        );
+    }
+
+    #[test]
     fn batch_limit_prioritizes_existing_runs_and_never_admits_paused_or_future_accounts() {
         let mut plan:Schedule=serde_json::from_value(json!({"enabled":true,"model":"m","interval_minutes":60,"concurrency":3,"accounts":(0..6).map(|i|json!({"account_id":i.to_string(),"name":"n","next_at":if i==5 {999} else {0},"status":if i==0 {"paused"} else if i==4 {"running"} else {"waiting"},"checked_at":null,"message":"","pending":null})).collect::<Vec<_>>() })).unwrap();
-        assert_eq!(select_targets(&plan, 100), vec!["4", "1", "2"]);
+        assert_eq!(select_targets(&plan, 100, 16), vec!["4", "1", "2"]);
+        assert_eq!(select_targets(&plan, 100, 2), vec!["4", "1"]);
         plan.concurrency = 1;
-        assert_eq!(select_targets(&plan, 100), vec!["4"]);
+        assert_eq!(select_targets(&plan, 100, 16), vec!["4"]);
         plan.enabled = false;
-        assert!(select_targets(&plan, 100).is_empty());
+        assert!(select_targets(&plan, 100, 16).is_empty());
     }
 
     #[test]
     fn calendar_migration_keeps_timing_and_does_not_enable_full_detection() {
         let legacy = json!({"enabled":true,"model":"gpt-6-astra","interval_minutes":360,"timing":{"mode":"cron","cron":"0 9 * * *","daily_time":"09:00","timezone":"Asia/Shanghai"},"accounts":[{"account_id":"a","name":"a","next_at":123,"status":"paused","checked_at":null,"message":"old","pending":"uncertain"}]});
-        let request = serde_json::from_value(json!({"namespace":"schedule","from_schema_version":2,"to_schema_version":4,"records":[{"key":"settings","version":7,"value":legacy}]})).unwrap();
+        let request = serde_json::from_value(json!({"namespace":"schedule","from_schema_version":2,"to_schema_version":5,"records":[{"key":"settings","version":7,"value":legacy}]})).unwrap();
         let result = serde_json::to_value(migrate(request).unwrap()).unwrap();
         let value = &result["changes"][0]["value"];
         assert_eq!(value["timing"], legacy["timing"]);

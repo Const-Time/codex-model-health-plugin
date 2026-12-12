@@ -231,6 +231,12 @@ pub struct ExecutionFailure {
     pub request_id: Option<String>,
     pub fault: PluginFault,
 }
+// Only an explicit pre-send refusal is safe to defer without recording an attempt.
+pub fn capacity_unavailable(error: &PluginFault) -> bool {
+    error.code == gateway_plugin_sdk::ErrorCode::Capacity
+        && error.send_state == gateway_plugin_sdk::SendState::NotSent
+}
+
 pub async fn scheduled_detection_supported(host: &HostClient) -> bool {
     diagnostic_capabilities(host).await.0
 }
@@ -244,7 +250,7 @@ pub async fn diagnostic_capabilities(host: &HostClient) -> (bool, usize) {
     let maximum = value["maximum_concurrent_accounts"]
         .as_u64()
         .unwrap_or(1)
-        .clamp(1, 3) as usize;
+        .clamp(1, crate::schedule::MAX_CONCURRENT_ACCOUNTS as u64) as usize;
     (value["scheduled_detection"] == true, maximum)
 }
 impl From<PluginFault> for ExecutionFailure {

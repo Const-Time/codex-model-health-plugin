@@ -14,11 +14,22 @@ type Plan = { concurrency: number; enabled: boolean; model: string; interval_min
 const legacyDetection = (): ScheduleDetection => ({ method: 'short', tier: 'low', claimed_model: '' })
 const detectionMethods = [{ value: 'meow', label: 'Meow' }, { value: 'modeltrace', label: 'ModelTrace' }, { value: 'short', label: '仅短探测' }]
 const meowCatalog = computed(() => props.methods.find(method => method.method === 'meow'))
+const detectionCatalog = computed(() => props.methods.find(method => method.method === plan.value.detection.method))
 const baselines = computed(() => meowCatalog.value?.models.map(model => ({ value: model.id, label: model.label || model.id })) || [])
 const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
 const defaultTiming = (): ScheduleTiming => ({ mode: 'interval', daily_time: '09:00', cron: '0 9 * * *', timezone: browserTimezone })
-const plan = ref<Plan>({ concurrency: 2, enabled: false, model: '', interval_minutes: 360, timing: defaultTiming(), detection: legacyDetection(), accounts: [] })
+const plan = ref<Plan>({ concurrency: 1, enabled: false, model: '', interval_minutes: 360, timing: defaultTiming(), detection: legacyDetection(), accounts: [] })
 const concurrency = computed({ get: () => String(plan.value.concurrency), set: (value: string) => { plan.value.concurrency = Number(value) } })
+const hostLimit = computed(() => props.maximumConcurrentAccounts ?? 1)
+const concurrencyOptions = computed(() => {
+  const options = Array.from({ length: hostLimit.value }, (_, i) => ({
+    value: String(i + 1), label: i === 0 ? '1（串行）' : String(i + 1),
+  }))
+  // A saved plan can outlive a downgrade to a lower-capacity host.
+  if (plan.value.concurrency > hostLimit.value)
+    options.push({ value: concurrency.value, label: `${concurrency.value}（已保存）` })
+  return options
+})
 const busy = ref(false), loaded = ref(false), error = ref(''), resume = ref<string[]>([]), saved = ref('')
 const timingModes = [{ value: 'interval', label: '按间隔' }, { value: 'daily', label: '每天指定时间' }, { value: 'cron', label: 'Cron 表达式' }]
 const timezones = computed(() => [...new Set(['UTC', browserTimezone, plan.value.timing.timezone, ...Intl.supportedValuesOf('timeZone')])].map(value => ({ value, label: value === 'Asia/Shanghai' ? 'Asia/Shanghai（北京时间）' : value })))
@@ -124,13 +135,13 @@ onMounted(load)
         </div>
         <div class="field">
           <label>并行账号数</label>
-          <BaseSelect v-model="concurrency" aria-label="并行账号数" :options="[{value:'1',label:'1（串行）'},{value:'2',label:'2（推荐）'},{value:'3',label:'3'}]" :disabled="busy || !loaded" />
-          <p class="muted text-cp-xs m-0">最多 3 个账号同时请求，共用一个检测引擎。调整不重置已有进度；手动检测与定时批次互斥。</p>
-          <p v-if="plan.concurrency > (maximumConcurrentAccounts ?? 1)" class="text-cp-sm">当前宿主最多支持 {{ maximumConcurrentAccounts ?? 1 }} 个账号并行；升级配套主程序后按此设置执行。</p>
+          <BaseSelect v-model="concurrency" aria-label="并行账号数" :options="concurrencyOptions" :disabled="busy || !loaded" />
+          <p class="muted text-cp-xs m-0">当前宿主最多同时检测 {{ hostLimit }} 个账号。同一账号逐题执行，调整并发保留已有进度。</p>
+          <p v-if="plan.concurrency > hostLimit" role="status" class="text-cp-sm">已保存的并发数超过宿主上限，本次按 {{ hostLimit }} 个账号执行。</p>
         </div>
         <div class="field col-span-full">
           <label>请求模型</label>
-          <ModelSelect v-model="plan.model" label="定时探测请求模型" :models="models" :disabled="busy || !loaded" />
+          <ModelSelect v-model="plan.model" label="定时探测请求模型" :models="models" :catalog="detectionCatalog" :disabled="busy || !loaded" />
           <p class="muted text-cp-xs m-0">所有所选账号使用同一请求模型，请确认均支持。列表外可选择自定义模型。</p>
         </div>
         <div class="field col-span-full">

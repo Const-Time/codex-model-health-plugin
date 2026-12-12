@@ -147,7 +147,7 @@ pub(super) async fn tick_reserved(
         {
             let _lock = service.state.lock().await;
             let (mut plan, version) = read(host).await?;
-            if !plan.enabled {
+            if !plan.enabled || !plan.detection.is_full() {
                 return Ok(());
             }
             if plan
@@ -227,6 +227,7 @@ pub(super) async fn tick_reserved(
                     .count();
                 current.message = format!("检测已就绪，{valid}/{} 个有效样本", run.jobs().len());
             }
+            Err(error) if host::capacity_unavailable(&error) => current.wait_for_capacity(),
             Err(_) => {
                 current.failures = current.failures.saturating_add(1);
                 current.status = if current.failures >= 3 {
@@ -326,6 +327,9 @@ pub(super) async fn tick_reserved(
                 _ => {}
             }
         }
+        Err(error) if host::capacity_unavailable(&error) => {
+            current.message = "宿主诊断名额已满，下一轮继续本题".into();
+        }
         Err(_) => {
             current.failures = current.failures.saturating_add(1);
             current.message = format!(
@@ -355,10 +359,12 @@ fn report_summary(run: &Run) -> String {
         Some("match") => "与基线匹配",
         Some("mismatch") => "与基线不匹配",
         Some("attributed") => "已生成模型归属结果",
+        Some("rejected") => return "已完成检测，未归因".into(),
         _ => "证据不足或未能归属",
     };
     let model = run.report["model"]
         .as_str()
+        .or_else(|| run.report["analysis"]["accepted_model_name"].as_str())
         .or_else(|| run.report["analysis"]["prediction_name"].as_str())
         .unwrap_or("");
     format!("{verdict} {model}")

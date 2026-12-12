@@ -518,7 +518,7 @@ SOFTWARE.
 
 
 ModelTrace fingerprint.py and data/unified_bank.json are unchanged from
-https://github.com/xqy2006/ModelTrace at 6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2.
+https://github.com/xqy2006/ModelTrace at 09a0ae5009d943aa6cb5dd3c914b83b7e70826ac.
 Source hashes: vendor/modeltrace/SOURCE.json. ModelTrace is MIT licensed.
 The integrated distribution continues to include Meow under PolyForm Noncommercial 1.0.0.
 
@@ -546,4 +546,4 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Legacy ModelTrace bank from d4131b30243dfa05e70180b5eedde742103f1d73 is retained solely for frozen historical runs.
+The ModelTrace algorithm at 6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2 and the banks at that commit and d4131b30243dfa05e70180b5eedde742103f1d73 are retained for frozen historical runs.

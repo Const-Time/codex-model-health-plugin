@@ -4,39 +4,55 @@ from __future__ import annotations
 import hashlib
 import json
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from types import ModuleType
 
 ROOT = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parents[1]))
 VENDOR = ROOT / "vendor/modeltrace"
 sys.path.insert(0, str(VENDOR))
 
 import fingerprint
+import fingerprint_legacy
 from gpt56_vnext.errors import AppError
 
 SOURCE = json.loads((VENDOR / "SOURCE.json").read_text())
 BANK_PATH = VENDOR / "data/unified_bank.json"
 BANK = fingerprint.load_bank(BANK_PATH)
 BANK_HASH = hashlib.sha256(BANK_PATH.read_bytes()).hexdigest()
-LEGACY_BANK_PATH = VENDOR / "data/unified_bank-d4131b3.json"
-LEGACY_BANK_HASH = hashlib.sha256(LEGACY_BANK_PATH.read_bytes()).hexdigest()
-BANKS = {
-    (BANK_HASH, SOURCE["commit"][:7]): BANK,
-    (LEGACY_BANK_HASH, "d4131b3"): fingerprint.load_bank(LEGACY_BANK_PATH),
-}
+ENGINE_VERSION = SOURCE["commit"][:7]
 MAX_NUMBERS = 4096
+
+
+@dataclass(frozen=True)
+class Detector:
+    engine: ModuleType
+    bank: dict
+    expected_counts: range
+
+
+CURRENT = Detector(fingerprint, BANK, range(308, 343))
+DETECTORS = {(BANK_HASH, ENGINE_VERSION): CURRENT}
+for version in ("d4131b3", "6cd4a8f"):
+    path = VENDOR / f"data/unified_bank-{version}.json"
+    data = path.read_bytes()
+    detector = Detector(fingerprint_legacy, fingerprint_legacy.load_bank(path), range(292, 333))
+    # Earlier Windows builds could freeze the CRLF checkout's digest.
+    for content in (data, data.replace(b"\n", b"\r\n")):
+        DETECTORS[(hashlib.sha256(content).hexdigest(), version)] = detector
 
 
 def catalog():
     return {"method": "modeltrace", "label": "ModelTrace", "id": "modeltrace-unified",
-            "engine_version": SOURCE["commit"][:7], "version": SOURCE["commit"][:7],
+            "engine_version": ENGINE_VERSION, "version": ENGINE_VERSION,
             "hash": BANK_HASH, "models": [{"id": m["id"], "label": m["display_name"]} for m in BANK["models"]],
             "family_count": len({m["family"] for m in BANK["models"]}),
             "tiers": [{"id": "fixed", "count": 3}]}
 
 
 def check_plan(plan):
-    bank = BANKS.get((plan["hash"], plan["engine_version"]))
-    if bank is None:
+    detector = DETECTORS.get((plan["hash"], plan["engine_version"]))
+    if detector is None:
         raise AppError("baseline_changed")
     if plan["tier"] != "fixed" or plan["claimed_model"] != "unified":
         raise AppError("invalid_modeltrace_plan")
@@ -44,11 +60,11 @@ def check_plan(plan):
     if len(jobs) != 3 or len({j["job_id"] for j in jobs}) != 3:
         raise AppError("invalid_modeltrace_plan")
     for job in jobs:
-        if not isinstance(job["expected_count"], int) or not 292 <= job["expected_count"] <= 332:
+        if type(job["expected_count"]) is not int or job["expected_count"] not in detector.expected_counts:
             raise AppError("invalid_modeltrace_plan")
         if not isinstance(job["prompt"], str) or not 1 <= len(job["prompt"].encode()) <= 4096:
             raise AppError("invalid_modeltrace_plan")
-    return bank
+    return detector
 
 
 def prepare(data):
@@ -65,14 +81,13 @@ def prepare(data):
     }.items() if k not in {"models", "tiers", "family_count", "label"}}
 
 
-def evaluate(answer, job, bank=None):
-    bank = BANK if bank is None else bank
-    numbers = fingerprint.parse_numbers(answer)
+def evaluate(answer, job, detector):
+    numbers = detector.engine.parse_numbers(answer)
     if len(numbers) > MAX_NUMBERS:
         return {"status": "error", "error": "too_many_numbers"}
     try:
-        analysis = fingerprint.analyze_global_outputs(
-            [{"text": answer, "expected_count": job["expected_count"]}], bank)
+        analysis = detector.engine.analyze_global_outputs(
+            [{"text": answer, "expected_count": job["expected_count"]}], detector.bank)
     except ValueError as error:
         # 只把上游明确的短答错误转换为样本失败，其他评分故障保持可见。
         if str(error) != "没有可用回答：请粘贴完整数字序列；拒答或严重截断的回答不会计入。":
@@ -84,7 +99,7 @@ def evaluate(answer, job, bank=None):
 
 
 def score(plan, results):
-    bank = check_plan(plan)
+    detector = check_plan(plan)
     jobs = {j["job_id"]: j for j in plan["jobs"]}
     outputs, seen = [], set()
     for result in results:
@@ -99,10 +114,17 @@ def score(plan, results):
                 type(n) is not int or not 1 <= n <= 355 for n in numbers):
             raise AppError("invalid_number_sample")
         outputs.append({"text": ",".join(map(str, numbers)), "expected_count": jobs[identity]["expected_count"]})
-    analysis = fingerprint.analyze_global_outputs(outputs, bank) if outputs else None
+    analysis = detector.engine.analyze_global_outputs(outputs, detector.bank) if outputs else None
     valid = analysis["used_outputs"] if analysis else 0
-    complete = valid == len(jobs)
-    return {"method": "modeltrace", "verdict": "attributed" if complete else "insufficient",
+    if valid < len(jobs):
+        verdict = "insufficient"
+        reasons = ["samples_incomplete" if valid else "no_valid_samples"]
+    elif analysis.get("decision") == "reject":
+        verdict = "rejected"
+        reasons = []
+    else:
+        verdict = "attributed"
+        reasons = []
+    return {"method": "modeltrace", "verdict": verdict,
             "valid_samples": valid, "planned_samples": len(jobs),
-            "reasons": [] if complete else ["samples_incomplete" if valid else "no_valid_samples"],
-            "analysis": analysis}
+            "reasons": reasons, "analysis": analysis}

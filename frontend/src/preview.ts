@@ -5,10 +5,10 @@ import { accountDisplayName } from './accountDisplay'
 const params = new URLSearchParams(location.search)
 const sources: UpstreamSource[] = [
   {method:'meow',label:'Meow',url:'https://github.com/chen-006/meow-llm-detector',bundled_commit:'dc608d5c097abf96575d5b34f49952ddbd27c281'},
-  {method:'modeltrace',label:'ModelTrace',url:'https://github.com/xqy2006/ModelTrace',bundled_commit:'6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2'},
+  {method:'modeltrace',label:'ModelTrace',url:'https://github.com/xqy2006/ModelTrace',bundled_commit:'09a0ae5009d943aa6cb5dd3c914b83b7e70826ac'},
 ]
 const catalog: MethodCatalog = {"method": "meow", "label": "Meow", "engine_version": "4.5.4", "id": "meow-gpt-other-cap98-efficient", "version": "4.5.4-predictive.20261003.1", "hash": "ff04ec844b5bd63c189748cff4caaf039be9cb908f398cb6c279efab9e8c4aec", "models": [{"id": "gpt-6.1-sol"}, {"id": "gpt-6-astra"}, {"id": "gpt-5.6-terra"}, {"id": "gpt-6-luna"}], "tiers": [{"id": "low", "count": 32}, {"id": "medium", "count": 64}, {"id": "high", "count": 128}]}
-const trace: MethodCatalog = {"method": "modeltrace", "label": "ModelTrace", "id": "modeltrace-unified", "engine_version": "6cd4a8f", "version": "6cd4a8f", "hash": "eeab6ff54d6ffb2b294ebfd6cce25bce387f7a268b66759144f64c16f6c66b9f", "models": [{"id": "gpt-5.4", "label": "gpt-5.4"}, {"id": "gpt-5.5", "label": "gpt-5.5"}, {"id": "gpt-5.6-sol", "label": "gpt-5.6-sol"}, {"id": "gpt-5.6-terra", "label": "gpt-5.6-terra"}, {"id": "gpt-5.6-luna", "label": "gpt-5.6-luna"}, {"id": "gpt-6-astra", "label": "gpt-6-astra"}, {"id": "gpt-6-sol", "label": "gpt-6-sol"}, {"id": "gpt-6-luna", "label": "gpt-6-luna"}, {"id": "claude-haiku-4-5-20251001", "label": "claude-haiku-4-5-20251001"}, {"id": "claude-sonnet-4-6", "label": "claude-sonnet-4-6"}, {"id": "claude-sonnet-5", "label": "claude-sonnet-5"}, {"id": "claude-opus-4-6", "label": "claude-opus-4-6"}, {"id": "claude-opus-4-7", "label": "claude-opus-4-7"}, {"id": "claude-opus-4-8", "label": "claude-opus-4-8"}, {"id": "claude-opus-5", "label": "claude-opus-5"}, {"id": "claude-opus-5-5", "label": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5", "label": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5", "label": "claude-haiku-5-5"}], "family_count": 2, "tiers": [{"id": "fixed", "count": 3}]}
+const trace: MethodCatalog = {"method": "modeltrace", "label": "ModelTrace", "id": "modeltrace-unified", "engine_version": "09a0ae5", "version": "09a0ae5", "hash": "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7", "models": [{"id": "gpt-5.4", "label": "gpt-5.4"}, {"id": "gpt-5.5", "label": "gpt-5.5"}, {"id": "gpt-5.6-sol", "label": "gpt-5.6-sol"}, {"id": "gpt-5.6-terra", "label": "gpt-5.6-terra"}, {"id": "gpt-5.6-luna", "label": "gpt-5.6-luna"}, {"id": "gpt-6-astra", "label": "gpt-6-astra"}, {"id": "gpt-6-sol", "label": "gpt-6-sol"}, {"id": "gpt-6-luna", "label": "gpt-6-luna"}, {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"}, {"id": "gpt-6.1-terra", "label": "gpt-6.1-terra"}, {"id": "gpt-6.2-astra", "label": "gpt-6.2-astra"}, {"id": "gpt-6.2-sol", "label": "gpt-6.2-sol"}, {"id": "claude-haiku-4-5-20251001", "label": "claude-haiku-4-5-20251001"}, {"id": "claude-sonnet-4-6", "label": "claude-sonnet-4-6"}, {"id": "claude-sonnet-5", "label": "claude-sonnet-5"}, {"id": "claude-opus-4-6", "label": "claude-opus-4-6"}, {"id": "claude-opus-4-7", "label": "claude-opus-4-7"}, {"id": "claude-opus-4-8", "label": "claude-opus-4-8"}, {"id": "claude-opus-5", "label": "claude-opus-5"}, {"id": "claude-opus-5-5", "label": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5", "label": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5", "label": "claude-haiku-5-5"}], "family_count": 2, "tiers": [{"id": "fixed", "count": 3}]}
 const methods: Catalog = {methods:[catalog,trace]}
 const previewAccounts = [
   {id:'demo-a',name:'OPENAI账号',email:'primary@example.com',plan:'pro'},
@@ -26,7 +26,8 @@ export function installPreview() {
   document.body.style.padding='24px'
   const runs: Run[] = params.get('scenario') === 'empty' ? [] : [example('0-1')]
   const active = new Set<string>()
-  let schedule = { concurrency:2, detection:{method:"short",tier:"low",claimed_model:""}, enabled:false, model:'', interval_minutes:360, timing:{mode:'interval',daily_time:'09:00',cron:'0 9 * * *',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}, accounts:[] as {account_id:string;name:string;next_at:number;status:string;checked_at:null;message:string;pending:null}[] }
+  const maximumAccounts = params.get('scenario') === 'old-host' ? 1 : 16
+  let schedule = { concurrency:Math.min(8, maximumAccounts), detection:{method:"short",tier:"low",claimed_model:""}, enabled:false, model:'', interval_minutes:360, timing:{mode:'interval',daily_time:'09:00',cron:'0 9 * * *',timezone:Intl.DateTimeFormat().resolvedOptions().timeZone}, accounts:[] as {account_id:string;name:string;next_at:number;status:string;checked_at:null;message:string;pending:null}[] }
   // Development fixture only. Production previews use the Rust scheduler, including DST rules.
   function scheduleDates(timing: typeof schedule.timing, interval: number) {
     if (timing.mode === 'interval') return [1,2,3].map(i => Date.now()+i*interval*60000)
@@ -56,7 +57,7 @@ export function installPreview() {
     const data = input.body ? JSON.parse(input.body) : {}
     const respond=(value: unknown,status=200)=>({status,contentType:'application/json',body:new TextEncoder().encode(JSON.stringify(value)).buffer})
     if (params.get('scenario') === 'error') return respond({message:'模拟：宿主账号目录读取失败，请重试'},503)
-    if (input.path === 'api/bootstrap') return respond({maximum_concurrent_accounts:params.get("scenario")==="old-host"?1:3,scheduled_detection_supported:params.get("scenario") !== "old-host",background_supported:true,catalog:methods,sources,accounts:params.get('scenario')==='empty'?[]:previewAccounts,keys:[]})
+    if (input.path === 'api/bootstrap') return respond({maximum_concurrent_accounts:maximumAccounts,scheduled_detection_supported:params.get("scenario") !== "old-host",background_supported:true,catalog:methods,sources,accounts:params.get('scenario')==='empty'?[]:previewAccounts,keys:[]})
     if (input.path === 'api/upstreams/check') {
       const source = sources.find(s=>s.method===data.method)!
       const scenario = params.get('updates')

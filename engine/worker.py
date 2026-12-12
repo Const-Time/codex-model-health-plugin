@@ -105,12 +105,12 @@ def handle(data):
     if op == "prepare":
         return modeltrace_adapter.prepare(data) if method == "modeltrace" else prepare(data)
     plan = data["plan"]
-    if method == "modeltrace":
-        modeltrace_adapter.check_plan(plan)
-    else:
-        package = check_plan(plan)
     if op == "score":
         return modeltrace_adapter.score(plan, data["results"]) if method == "modeltrace" else score(plan, data["results"])
+    if method == "modeltrace":
+        detector = modeltrace_adapter.check_plan(plan)
+    else:
+        package = check_plan(plan)
     jobs = plan["jobs"] if method == "modeltrace" else build_single_jobs(package, plan["tier"], plan["request_model"])
     cells = {} if method == "modeltrace" else cells_by_id(package)
     job = next((j for j in jobs if j["job_id"] == data["job_id"]), None)
@@ -126,7 +126,7 @@ def handle(data):
         try:
             parsed = parse_stream(data["sse"], "gpt", SecretGuard([]))
             if method == "modeltrace":
-                return {**modeltrace_adapter.evaluate(parsed["answer"], job, modeltrace_adapter.check_plan(plan)),
+                return {**modeltrace_adapter.evaluate(parsed["answer"], job, detector),
                         "answer": excerpt(parsed["answer"]),
                         "answer_truncated": len(parsed["answer"].encode("utf-8")) > 256,
                         "response_id": excerpt(str(parsed["response_id"]), 128) if parsed["response_id"] else None,

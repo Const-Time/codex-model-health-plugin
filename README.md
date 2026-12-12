@@ -15,7 +15,7 @@
 | 项目 | 集成内容与固定版本 | 许可证 |
 | --- | --- | --- |
 | [Meow LLM Detector — chen-006](https://github.com/chen-006/meow-llm-detector) | 题目、响应解析、答案归一化与行为概率评分；引擎 4.5.4 / 基线 4.5.4-predictive.20261003.1；[提交 dc608d5](https://github.com/chen-006/meow-llm-detector/tree/dc608d5c097abf96575d5b34f49952ddbd27c281) | [PolyForm Noncommercial 1.0.0](vendor/meow/LICENSE) |
-| [ModelTrace — xqy2006](https://github.com/xqy2006/ModelTrace) | 原始指纹算法与统一候选库；[提交 6cd4a8f](https://github.com/xqy2006/ModelTrace/tree/6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2) | [MIT](vendor/modeltrace/LICENSE) |
+| [ModelTrace — xqy2006](https://github.com/xqy2006/ModelTrace) | 原始指纹算法与统一候选库；[提交 09a0ae5](https://github.com/xqy2006/ModelTrace/tree/09a0ae5009d943aa6cb5dd3c914b83b7e70826ac) | [MIT](vendor/modeltrace/LICENSE) |
 
 宿主集成使用 [Codex Proxy 公开 SDK](https://github.com/zyycn/codex-proxy-rs/tree/dd529d07ec8e13b3d2b504f45e51b494d3215e2a/backend/crates/gateway-plugin/sdk)、[@codex-proxy/ui](https://github.com/zyycn/codex-proxy-ui) v0.3.2，并参考 [官方插件示例与规范](https://github.com/zyycn/codex-proxy-plugins)。
 
@@ -25,7 +25,7 @@
 
 | 项目 | 当前支持 |
 | --- | --- |
-| 插件 ID / 版本 | `local.model-health` / `0.11.4` |
+| 插件 ID / 版本 | `local.model-health` / `0.12.0` |
 | 进程协议 | RPC v7；必须与本次升级后的宿主配套，需要本项目 3.15.0+；旧 RPC v5 制品需重新构建 |
 | 宿主清单范围 | `>=3.15.0, <4.0.0`；**还必须支持后台续调 v1 和 `host.account.probe` 管理员诊断扩展**（配套 Const-Time 宿主改动），版本号本身不代表支持；旧宿主拒绝开始 |
 | Release 平台 | Linux x86_64，glibc 2.36+（如 Debian 12）；不适用于 ARM64、Alpine/musl 或 Windows |
@@ -36,16 +36,16 @@
 
 ```text
 仓库：Const-Time/codex-model-health-plugin
-版本标签：v0.11.4（或留空查询最新稳定版）
+版本标签：v0.12.0（或留空查询最新稳定版）
 ```
 
-选择 `local.model-health-0.11.4-x86_64-unknown-linux-gnu.tar.gz`，核对平台与摘要后安装并启用。也可从 [Releases](https://github.com/Const-Time/codex-model-health-plugin/releases) 下载该文件，通过“上传包”安装。请不要上传 GitHub 自动生成的 **Source code (zip/tar.gz)**，它们是源码而不是插件制品。
+选择 `local.model-health-0.12.0-x86_64-unknown-linux-gnu.tar.gz`，核对平台与摘要后安装并启用。也可从 [Releases](https://github.com/Const-Time/codex-model-health-plugin/releases) 下载该文件，通过“上传包”安装。请不要上传 GitHub 自动生成的 **Source code (zip/tar.gz)**，它们是源码而不是插件制品。
 
 Release 同时提供同名 `.tar.gz.sha256`；下载两个附件后可校验：
 
 ```sh
-sha256sum -c local.model-health-0.11.4-x86_64-unknown-linux-gnu.tar.gz.sha256
-# macOS：shasum -a 256 -c local.model-health-0.11.4-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c local.model-health-0.12.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+# macOS：shasum -a 256 -c local.model-health-0.12.0-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
 保留 `local.model-health` 是为了让原先本地安装的版本继续沿用同一插件身份与历史，不是更换发布账号。本 fork 维护者为 [Const-Time](https://github.com/Const-Time)。已有本地安装可在插件详情设置 GitHub 更新来源，或上传新版后确认切换；不要为了更新而删除原配置或私有数据。
@@ -54,12 +54,12 @@ sha256sum -c local.model-health-0.11.4-x86_64-unknown-linux-gnu.tar.gz.sha256
 
 1. 按上述方式安装并启用插件。
 2. 打开「账号模型体检」，选择已启用的 OpenAI 账号，无需选择 Key。账号优先显示去除首尾空白后的邮箱；没有邮箱时显示账号名称。新建检测保存该显示名称，旧历史仍保留检测当时的名称；请求绑定始终使用账号 ID。
-3. 填写账号支持的请求模型并选择检测方法。Meow 需要选择对照模型，手动检测使用 32 题。ModelTrace 使用统一候选库，固定 3 轮数字选择。切换方法会保留账号和请求模型。
+3. 选择账号支持的请求模型和检测方法。手动检测与定时计划优先列出 [Codex 公开目录](https://github.com/openai/codex/blob/main/codex-rs/models-manager/models.json)（2026-12-12）的 12 个可见型号，保留其他内置模型和自定义输入。切换检测方法时保留账号和请求模型。Meow 需选择对照基线，手动检测使用 32 题。ModelTrace 使用统一候选库，固定 3 轮数字选择。
 4. 点击「开始检测」。每次只执行一个请求。新检测由管理员诊断通道发送，消耗账号真实上游额度，不扣用户 Key 额度；旧的有 Key 历史任务继续按原 Key 权限与计费执行。
 5. 失败会暂停；点「继续检测」才会继续。每档最多追加 50% 重试预算。离开菜单、隐藏页面或关闭浏览器后由宿主后台串行发送后续题目。宿主重启、插件停用或升级后不自动续发；重新打开并手动继续，未确认结果按一次未知尝试计入预算。
 6. 从历史打开报告或续测。历史按最近更新时间倒序分页。16 个检测槽位满后，插件先归档可复用槽位的完整报告，再创建新检测。
 
-Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace 报告展示前 5 个候选模型及家族概率，完整 18 个候选的结果保存在任务报告中；满 3 个有效样本才给出「更接近」结论。概率是在冻结候选库内、均匀先验下的相对分布，库外模型也会归到已有候选，不代表真实身份概率。
+Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace v6 展示前 5 个候选、家族及库外概率，完整 22 个候选的结果保存在报告中。3 个有效样本齐全且候选优势达到阈值时，报告会给出「更接近」结论。样本齐全但未达阈值时，报告显示「未归因」。
 
 两种方法都不是智商分数或模型身份认证，分数不混用。仍只选择宿主 OpenAI 账号；ModelTrace 候选库包含 GPT / Claude 家族，不等于新增 Claude 原生账号接入。只有相同方法、基线、模型与采样条件的复测才适合比较。
 
@@ -78,10 +78,10 @@ Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace 报告�
 - 使用 `host.auth.list/get_runtime` 的非秘密账号资料及 `host.account.probe`，新任务不读取 Key 列表或原始凭据；旧任务仍使用原 Key 模型调用。
 - 每个 `host.model.execute_stream` 都显式指定 `account_id`、`client_key_id`、`provider=openai` 和 `protocol=openai`。主服务负责代理、鉴权、配额与最终计量；插件不搭建另一套 HTTP 出口。
 - 完整保留 Meow 的题目、参数、SSE 解析、答案归一化和概率评分。原源码放在 `vendor/meow`，文件哈希没有改变。Meow 版本 4.5.4；基线内容哈希冻结在每次任务中。
-- ModelTrace 的原始 `fingerprint.py` 和统一候选库固定在上游提交 `6cd4a8ff0f3f4e49d6d6969dd2fbadfa1569fde2`，来源及逐文件哈希见 `vendor/modeltrace/SOURCE.json`。复用原始随机题目生成、数字解析、Hellinger / 有序数字块融合、温度校准和家族聚合，不引入原项目的网络服务或 API Key 表单。
-- ModelTrace 生成 3 份独立题目后持久化，断点续测与失败重试保留题目和检测方法。通过现有 Responses 流发送单条用户消息，采样使用供应商默认值，不套用 Meow 的 256-token 短答参数。沿用插件单题 90 秒上限、串行执行、人工续测和 50% 重试预算（3 个有效样本、最多 5 次尝试），而非原网页的自动重试流程。
+- ModelTrace 的原始 `fingerprint.py` 和统一候选库固定在上游提交 `09a0ae5009d943aa6cb5dd3c914b83b7e70826ac`，来源及逐文件哈希见 `vendor/modeltrace/SOURCE.json`。复用随机题目生成、数字解析、v6 多视角归因与家族聚合。请求列表和指纹库分别更新。例如 `gpt-6.3-astra` 可作为请求模型，当前两个引擎都没有对应的指纹基线，只能与已有候选对比，无法据此确认该型号。账号能否使用某个模型以实际权限为准。旧任务沿用其原有算法和候选库。
+- ModelTrace 生成 3 份独立题目后持久化，断点续测与失败重试保留题目和检测方法。通过现有 Responses 流发送单条用户消息，采样使用供应商默认值，不套用 Meow 的 256-token 短答参数。同一账号逐题执行。手动检测单题上限 90 秒，失败后人工续测，重试预算 50%（3 个有效样本、最多 5 次尝试）。
 - `ready → running → ready/paused/completed`；显式停止转 `stopped`。发送前先写 pending，异常中断后按一次未知结果计入预算。首轮所有题优先于重试；成功样本不重复计数。
-- 全局推理并发为 1；网络等待时释放状态锁。用户暂停/结束保留当前题的结果；页面只轮询状态，不发送检测题目。每题发送前及续测时核对账号 ID、平台、启用状态和冻结的上游身份；Cookie 回写、令牌刷新导致的凭据版本变化不视作换号，认证类型或上游身份变化则中止续测。
+- 手动检测逐题执行，与定时批次互斥。不同账号的定时诊断可并行，等待网络响应时释放状态锁。用户暂停/结束保留当前题的结果；页面只轮询状态，不发送检测题目。每题发送前及续测时核对账号 ID、平台、启用状态和冻结的上游身份；Cookie 回写、令牌刷新导致的凭据版本变化不视作换号，认证类型或上游身份变化则中止续测。
 - 缺少稳定上游身份的账号，在已有样本且凭据更新时要求新建检测。旧检测没有身份快照时，只有尚无样本或凭据版本未变才会补存当前身份；其他旧检测保留历史，结束后新建一次即可使用稳定身份校验。
 - 状态写插件私有 `runs`（16 槽位）与 `schedule`（1 条计划）命名空间，CAS 更新；不改主服务数据库结构。maintenance v1 只检查到期计划，默认关闭。
 - 样本保留请求 ID、用量、错误与最多 256 字节回答摘录。Meow 保存归一化类别；ModelTrace 保存完整有序数字（最多 4096 个，超出则明确报错），用原评分器的有效长度判定剔除短答。评分不使用展示摘录，展示截短会标明。
@@ -155,11 +155,11 @@ v0.9.0 使用固定上游 `dd529d07` SDK、RPC v7、management v2 和 maintenanc
 
 v0.8.0 会将插件私有 `schedule` 状态从 v1/v2 迁移到 v3，runs 从 v1 迁移到 v2。旧计划保留短探测模式、调度时间、账号、暂停状态和未决标记，不会自动改为多题检测；历史命名空间不变，不修改主程序数据库。旧插件不支持新版状态，不能直接降级覆盖。
 
-并行账号数可设为 1–3，新计划默认 2。不同账号的上游请求可同时进行，每个账号每轮只创建一个任务或执行一道题；同一账号仍逐题串行。批次与手动检测互斥，共用一个检测引擎进程，准备题目、评分及状态提交保持串行；不为每个账号启动独立引擎。调低并发从下一批次生效，不重置进度，未完成的账号优先继续。
+新版宿主支持在「定时计划」中选择 1–16 个并行账号。新计划默认关闭，并发默认为 8，最多取宿主支持的数量。不同账号可以同时发送上游请求，同一账号每轮只创建一个任务或执行一道题。手动检测与定时批次互斥，所有账号共用一个检测引擎。调整并发从下一批次生效，保留已有进度，优先处理进行中的检测。
 
-并行版将 schedule v1/v2/v3 迁移到 v4，保留计划时间、账号、暂停状态、未决请求和进行中的检测记录；旧计划并发数保持 1，需在界面改成 2 或 3 并保存。runs 仍为 v2。配套宿主通过 `maximum_concurrent_accounts` 声明上限，全局最多 3 个不同账号诊断，同一账号互斥；旧宿主未声明时自动串行，界面提示升级，不因并发不兼容消耗失败重试次数。
+插件将 schedule v1–v4 迁移到 v5。v4 保留原并发数和全部计划数据，v1–v3 保持串行。runs 仍为 v2。宿主通过 `maximum_concurrent_accounts` 声明各插件实例共享的上限。旧宿主声明 3 时至多并行 3 个账号，未声明时串行。升级宿主和插件后，原有计划需要手动提高并发并保存。
 
-每题失败后最多额外重试 2 次，第三次失败只暂停对应账号，其他账号继续；成功题不重跑，模型不匹配属于有效结果，不会为得到匹配结果重复请求。已写 pending 的中断尝试计一次失败，恢复后最多使用剩余重试次数。检测完成才安排该账号的下一个周期。暂停账号需勾选恢复并保存；仍在检测槽位内且配置一致的暂停任务从剩余题续测，其余情况新建任务。每个任务总尝试上限为 324。已结束或非活动的定时暂停记录在槽位复用时归档，保留报告及请求明细。历史最多包含 16 条槽位记录和 128 条归档记录。
+若暂无空闲任务槽，或宿主因容量不足明确拒绝发送，定时检测保留进度并稍后继续，不计入失败次数。每题失败后最多额外重试 2 次，第三次失败只暂停对应账号，其他账号继续；成功题不重跑，模型不匹配属于有效结果，不会为得到匹配结果重复请求。已写 pending 的中断尝试计一次失败，恢复后最多使用剩余重试次数。检测完成才安排该账号的下一个周期。暂停账号需勾选恢复并保存；仍在检测槽位内且配置一致的暂停任务从剩余题续测，其余情况新建任务。每个任务总尝试上限为 324。已结束或非活动的定时暂停记录在槽位复用时归档，保留报告及请求明细。历史最多包含 16 条槽位记录和 128 条归档记录。
 
 仅短探测每次请求 32 输出 token、最多等待 20 秒；一般失败同样最多重试 2 次，重启后结果未知的旧短探测直接暂停。完整检测最多等待 90 秒，支持该参数的上游输出上限 4096 token；维护调用总时限 120 秒。Codex OAuth 后端不支持输出 token 参数，由宿主适配移除，并发上限、超时、取消和响应大小限制仍生效。
 

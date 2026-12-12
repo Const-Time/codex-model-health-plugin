@@ -1,6 +1,6 @@
 [package]
 name = "codex-model-health-plugin"
-version = "0.11.4"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.99.1"
 
@@ -11,6 +11,7 @@ bundled-engine = []
 chrono = { version = "0.4", default-features = false, features = ["std"] }
 chrono-tz = "0.10"
 croner = "4.0.1"
+futures-util = { version = "0.3.32", default-features = false, features = ["alloc"] }
 gateway-plugin-sdk = { git = "https://github.com/zyycn/codex-proxy-rs.git", rev = "dd529d07ec8e13b3d2b504f45e51b494d3215e2a", features = ["io"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.150", features = ["float_roundtrip"] }

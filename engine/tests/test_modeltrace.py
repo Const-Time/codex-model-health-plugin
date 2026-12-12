@@ -4,6 +4,7 @@ import json
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import worker
@@ -33,17 +34,27 @@ class ModelTraceTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((adapter.VENDOR / name).read_bytes()).hexdigest(), digest)
         catalogs = worker.handle({"op": "catalog"})["methods"]
         self.assertEqual([c["method"] for c in catalogs], ["meow", "modeltrace"])
-        self.assertEqual(len(catalogs[1]["models"]), 18)
+        self.assertEqual(len(catalogs[1]["models"]), 22)
+        self.assertEqual(catalogs[1]["engine_version"], "09a0ae5")
+        self.assertTrue({"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra"}
+                        <= {m["id"] for m in catalogs[1]["models"]})
         self.assertEqual(catalogs[1]["family_count"], 2)
 
-    def test_legacy_bank_remains_available_for_saved_runs(self):
-        plan = {**self.plan, 'hash':adapter.LEGACY_BANK_HASH, 'engine_version':'d4131b3', 'version':'d4131b3'}
-        bank = adapter.check_plan(plan)
-        self.assertEqual(len(bank['models']), 17)
-        samples = [{'job_id':job['job_id'], **adapter.evaluate('7,' * 333, job, bank)} for job in plan['jobs']]
-        result = adapter.score(plan, samples)
-        self.assertEqual(result['valid_samples'], 3)
-        self.assertEqual(len(result['analysis']['results']), 17)
+    def test_legacy_banks_and_both_checkout_line_endings_remain_available(self):
+        for version, count in (("d4131b3", 17), ("6cd4a8f", 18)):
+            bank = (adapter.VENDOR / f"data/unified_bank-{version}.json").read_bytes()
+            jobs = [{"job_id": c["id"], "prompt": c["prompt"], "expected_count": c["expected_count"]}
+                    for c in adapter.fingerprint_legacy.generate_challenges(3)]
+            for content in (bank, bank.replace(b"\n", b"\r\n")):
+                plan = {**self.plan, "hash": hashlib.sha256(content).hexdigest(),
+                        "engine_version": version, "version": version, "jobs": jobs}
+                detector = adapter.check_plan(plan)
+                samples = [{"job_id": job["job_id"], **adapter.evaluate("7," * 333, job, detector)}
+                           for job in jobs]
+                result = adapter.score(plan, samples)
+                self.assertEqual(result["valid_samples"], 3)
+                self.assertEqual(result["verdict"], "attributed")
+                self.assertEqual(len(result["analysis"]["results"]), count)
 
     def test_frozen_challenges_and_payload_use_provider_defaults(self):
         restored = json.loads(json.dumps(self.plan))
@@ -66,8 +77,13 @@ class ModelTraceTests(unittest.TestCase):
             report = self.score(samples)
             self.assertEqual(report["analysis"], adapter.fingerprint.analyze_global_outputs(outputs, adapter.BANK))
             self.assertEqual(report["valid_samples"], index + 1)
-            self.assertEqual(report["verdict"], "attributed" if index == 2 else "insufficient")
-            self.assertAlmostEqual(sum(r["probability"] for r in report["analysis"]["results"]), 1)
+            if index < 2:
+                self.assertEqual(report["verdict"], "insufficient")
+            else:
+                self.assertEqual(report["verdict"], "rejected")
+                self.assertIsNone(report["analysis"]["accepted_model"])
+            known_probability = sum(r["probability"] for r in report["analysis"]["results"])
+            self.assertAlmostEqual(known_probability + report["analysis"]["unknown_probability"], 1)
             self.assertTrue(samples[-1]["answer_truncated"])
             self.assertLessEqual(len(samples[-1]["answer"].encode()), 256)
         self.assertLess(len(json.dumps({"plan": self.plan, "attempts": samples, "report": report}).encode()), 262144)
@@ -119,7 +135,6 @@ class ModelTraceTests(unittest.TestCase):
                 worker.handle({"op": "prepare", "method": method})
 
     def test_scoring_fault_is_not_disguised_as_a_short_answer(self):
-        from unittest.mock import patch
         with patch.object(adapter.fingerprint, 'analyze_global_outputs', side_effect=ValueError('broken bank')):
             with self.assertRaisesRegex(ValueError, 'broken bank'):
                 self.sample(self.plan["jobs"][0], '7,' * 333)
