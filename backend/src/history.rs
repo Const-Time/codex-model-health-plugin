@@ -1,5 +1,5 @@
 use crate::{
-    domain::{Run, SLOTS},
+    domain::{Run, TOTAL_SLOTS, slot_from_id},
     host, invalid,
 };
 use gateway_plugin_sdk::{PluginFault, client::HostClient};
@@ -73,14 +73,14 @@ pub async fn archived(host: &HostClient, id: &str) -> Result<Option<Run>, Plugin
 
 // The pending entry becomes visible only after the live slot is replaced. Once visible,
 // publish it before reusing any archive slot that the index still references.
-pub async fn preserve(
-    host: &HostClient,
-    run: &Run,
-    live: &[(Run, u64)],
-) -> Result<(), PluginFault> {
+pub async fn preserve(host: &HostClient, run: &Run) -> Result<(), PluginFault> {
     let (mut index, mut version) = read_index(host).await?;
+    // The preceding replacement may have been in the other pool. Check its
+    // exact live ID before publishing the backup as a separate history entry.
     if let Some(entry) = index.pending.take()
-        && !live.iter().any(|(run, _)| run.id == entry.id)
+        && host::read(host, slot_from_id(&entry.id)?)
+            .await?
+            .is_none_or(|(current, _)| current.id != entry.id)
     {
         index.entries.push_back(entry);
         if index.entries.len() > ARCHIVE_CAPACITY {
@@ -106,9 +106,12 @@ pub async fn preserve(
     Ok(())
 }
 
-pub async fn live_runs(host: &HostClient) -> Result<Vec<(Run, u64)>, PluginFault> {
+pub async fn live_runs(
+    host: &HostClient,
+    slots: std::ops::Range<usize>,
+) -> Result<Vec<(Run, u64)>, PluginFault> {
     let mut runs = Vec::new();
-    for slot in 0..SLOTS {
+    for slot in slots {
         if let Some(run) = host::read(host, slot).await? {
             runs.push(run);
         }
@@ -145,7 +148,7 @@ pub async fn page(host: &HostClient, query: &str) -> Result<Value, PluginFault> 
             .filter(|page| *page > 0)
             .ok_or_else(|| invalid("检测历史页码无效"))?
     };
-    let live = live_runs(host).await?;
+    let live = live_runs(host, 0..TOTAL_SLOTS).await?;
     let (index, _) = read_index(host).await?;
     let mut records: Vec<_> = live
         .iter()

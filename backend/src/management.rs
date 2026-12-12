@@ -1,6 +1,6 @@
 use crate::{
     Service,
-    domain::{Method, Run, SLOTS, Status, slot_from_id},
+    domain::{Method, Run, SLOTS, Status, run_slots, slot_from_id},
     history, host, invalid, now_ms, now_nanos, updates,
 };
 use gateway_plugin_sdk::{
@@ -362,7 +362,8 @@ pub(crate) async fn create_run(
     }
     let plan=service.engine.query(json!({"op":"prepare","method":query.method,"tier":query.tier,"claimed_model":query.claimed_model,"request_model":query.request_model})).await?;
     let _lock = service.state.lock().await;
-    let live = history::live_runs(host).await?;
+    let mut slots = run_slots(scheduled);
+    let live = history::live_runs(host, slots.clone()).await?;
     let schedule = crate::schedule::read(host).await?.0;
     let active_runs: Vec<_> = schedule
         .accounts
@@ -370,7 +371,7 @@ pub(crate) async fn create_run(
         .filter(|entry| entry.status == "running")
         .filter_map(|entry| entry.run_id.as_deref())
         .collect();
-    let slot = (0..SLOTS)
+    let slot = slots
         .find(|s| !live.iter().any(|(r, _)| r.slot == *s))
         .or_else(|| {
             live.iter()
@@ -415,7 +416,7 @@ pub(crate) async fn create_run(
     };
     update_report(service, &mut run).await?;
     if let Some((previous, _)) = previous {
-        history::preserve(host, previous, &live).await?;
+        history::preserve(host, previous).await?;
     }
     host::write(host, &run, previous.map(|(_, version)| *version)).await?;
     Ok(run)

@@ -3,7 +3,18 @@ use gateway_plugin_sdk::PluginFault;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+// Each pool has 16 durable slots. Keep pre-upgrade IDs (including scheduled
+// runs) in the original pool so that pending requests can resume in place.
 pub const SLOTS: usize = 16;
+pub(crate) const TOTAL_SLOTS: usize = 2 * SLOTS;
+
+pub(crate) fn run_slots(scheduled: bool) -> std::ops::Range<usize> {
+    if scheduled {
+        SLOTS..TOTAL_SLOTS
+    } else {
+        0..SLOTS
+    }
+}
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -196,7 +207,7 @@ pub fn slot_from_id(id: &str) -> Result<usize, PluginFault> {
         .split('-')
         .next()
         .and_then(|s| s.parse::<usize>().ok())
-        .filter(|s| *s < SLOTS);
+        .filter(|s| *s < TOTAL_SLOTS);
     if id.len() > 100 || !id.bytes().all(|b| b.is_ascii_digit() || b == b'-') {
         return Err(invalid("任务 ID 格式错误"));
     }

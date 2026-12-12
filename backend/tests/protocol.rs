@@ -301,17 +301,21 @@ fn account(id: &str, revision: u64) -> Value {
     json!({"account_id":id,"provider_id":"openai","credential_revision":revision,"name":id,"email":null,"upstream_user_id":format!("user-{id}"),"upstream_account_id":format!("upstream-{id}"),"plan_type":"pro","authentication_kind":"oauth","enabled":true,"credential_state":"ready","has_refresh_token":true,"access_token_expires_at_ms":null,"next_refresh_at_ms":null})
 }
 fn assert_state_namespace(params: &Value) {
+    if let Some(slot) = params["key"]
+        .as_str()
+        .and_then(|key| key.strip_prefix("run-"))
+    {
+        let slot: usize = slot.parse().unwrap();
+        assert!(slot < 32);
+        assert_eq!(
+            params["namespace"],
+            if slot < 16 { "runs" } else { "scheduled-runs" }
+        );
+        return;
+    }
     assert!(matches!(
         params["namespace"].as_str(),
-        Some(
-            "runs"
-                | "schedule"
-                | "history-index"
-                | "history-0"
-                | "history-1"
-                | "history-2"
-                | "history-3"
-        )
+        Some("schedule" | "history-index" | "history-0" | "history-1" | "history-2" | "history-3")
     ));
 }
 impl Host {
@@ -1582,17 +1586,17 @@ async fn only_unsent_capacity_refusals_preserve_scheduled_attempts() {
     let entry = &host.state["settings"].0["accounts"][0];
     assert_eq!(entry["status"], "running");
     assert_eq!(entry["failures"], 0);
-    let run = &host.state["run-0"].0;
+    let run = &host.state["run-16"].0;
     assert_eq!(run["status"], "ready");
     assert!(run["inflight"].is_null());
     assert_eq!(run["attempts"], json!([]));
     host.capacity_error = Some(SendState::Ambiguous);
     peer.reconcile(&mut host).await;
-    assert_eq!(host.state["run-0"].0["attempts"][0]["status"], "error");
+    assert_eq!(host.state["run-16"].0["attempts"][0]["status"], "error");
     assert_eq!(host.state["settings"].0["accounts"][0]["failures"], 1);
     host.capacity_error = None;
     peer.reconcile(&mut host).await;
-    assert_eq!(host.state["run-0"].0["attempts"][1]["status"], "ok");
+    assert_eq!(host.state["run-16"].0["attempts"][1]["status"], "ok");
     assert_eq!(host.bodies.len(), 5);
     assert!(host.bodies.iter().all(|body| body == &host.bodies[0]));
 }
@@ -1621,6 +1625,203 @@ async fn short_probes_wait_for_a_free_slot_without_pausing_the_account() {
     due(&mut host);
     peer.reconcile(&mut host).await;
     assert_eq!(host.state["settings"].0["accounts"][0]["status"], "ok");
+}
+
+#[tokio::test]
+async fn eight_daily_detections_overlap_with_thirteen_unfinished_manual_runs() {
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        maximum_concurrent_accounts: Some(16),
+        numeric_answer: true,
+        ..Host::default()
+    };
+    // A pre-upgrade instance has 12 paused runs, one interrupted manual request
+    // and three completed scheduled reports. None of the manual runs may be evicted.
+    let template = peer.start(&mut host).await;
+    for slot in 0..16 {
+        let mut run = template.clone();
+        run["id"] = json!(format!("{slot}-{}", slot + 1));
+        run["slot"] = json!(slot);
+        run["status"] = json!("paused");
+        if slot == 12 {
+            let job = run["plan"]["jobs"][0]["job_id"].clone();
+            run["status"] = json!("running");
+            run["inflight"] = job.clone();
+            run["attempts"] = json!([{"status":"pending","job_id":job}]);
+        } else if slot > 12 {
+            run["status"] = json!("completed");
+            run["scheduled"] = json!(true);
+        }
+        host.state.insert(format!("run-{slot}"), (run, 1));
+    }
+    let original = host.state.clone();
+    host.account_ids = (0..8).map(|i| format!("account-{i}")).collect();
+    let mut config = detection_input("modeltrace");
+    config["timing"] =
+        json!({"mode":"daily","daily_time":"07:00","timezone":"Asia/Shanghai","cron":"0 7 * * *"});
+    config["account_ids"] = json!(host.account_ids);
+    config["concurrency"] = json!(8);
+    peer.api("api/schedule", Some(config), &mut host)
+        .await
+        .unwrap();
+    due(&mut host);
+    peer.reconcile(&mut host).await;
+    let entries = host.state["settings"].0["accounts"].as_array().unwrap();
+    assert_eq!(
+        entries.iter().filter(|e| e["status"] == "running").count(),
+        8
+    );
+    let history = peer.api("api/runs", None, &mut host).await.unwrap();
+    assert_eq!(history["total"], 24);
+    for _ in 0..3 {
+        peer.reconcile_parallel(&mut host, 8).await;
+    }
+    assert_eq!(host.executions.len(), 24);
+    assert!(
+        host.state["settings"].0["accounts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|e| e["status"] == "ok")
+    );
+    for (key, previous) in original {
+        assert_eq!(host.state[&key], previous);
+    }
+    // Explicitly resuming an interrupted manual task still reconciles its
+    // unknown result once, without silently resending the question.
+    let recovered = peer
+        .api(
+            "api/runs/control",
+            Some(json!({"id":"12-13","action":"resume"})),
+            &mut host,
+        )
+        .await
+        .unwrap();
+    assert_eq!(recovered["run"]["status"], "ready");
+    assert!(recovered["run"]["inflight"].is_null());
+    assert_eq!(
+        recovered["run"]["attempts"][0]["error"],
+        "interrupted_unknown_result"
+    );
+    assert_eq!(host.executions.len(), 24);
+}
+
+#[tokio::test]
+async fn cron_upgrade_keeps_legacy_progress_while_filling_new_slots() {
+    let mut peer = Peer::new().await;
+    let mut host = Host {
+        maximum_concurrent_accounts: Some(16),
+        account_ids: (0..8).map(|i| format!("account-{i}")).collect(),
+        numeric_answer: true,
+        ..Host::default()
+    };
+    let mut config = detection_input("modeltrace");
+    config["timing"] =
+        json!({"mode":"cron","daily_time":"07:00","timezone":"Asia/Shanghai","cron":"0 7 * * *"});
+    config["account_ids"] = json!(host.account_ids);
+    config["concurrency"] = json!(3);
+    peer.api("api/schedule", Some(config.clone()), &mut host)
+        .await
+        .unwrap();
+    due(&mut host);
+    peer.reconcile(&mut host).await;
+    peer.reconcile_parallel(&mut host, 3).await;
+
+    // Recreate v0.12.0 storage with a partially completed batch in runs v2.
+    for slot in 0..3 {
+        let (mut run, version) = host.state.remove(&format!("run-{}", slot + 16)).unwrap();
+        let entry = host.state.get_mut("settings").unwrap().0["accounts"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|e| e["run_id"] == run["id"])
+            .unwrap();
+        run["id"] = json!(format!("{slot}-123"));
+        run["slot"] = json!(slot);
+        entry["run_id"] = run["id"].clone();
+        host.state.insert(format!("run-{slot}"), (run, version));
+    }
+    drop(peer);
+    let mut peer = Peer::new().await;
+    config["concurrency"] = json!(8);
+    peer.api("api/schedule", Some(config), &mut host)
+        .await
+        .unwrap();
+    // Existing accounts advance, new accounts create a report in this tick.
+    peer.reconcile_parallel(&mut host, 3).await;
+    let page = peer.api("api/runs", None, &mut host).await.unwrap();
+    assert_eq!(page["total"], 8);
+    peer.reconcile_parallel(&mut host, 8).await;
+    // The three legacy accounts are now complete. Each new account still
+    // needs two more questions after its first overlapping probe.
+    for _ in 0..2 {
+        peer.reconcile_parallel(&mut host, 5).await;
+    }
+    assert_eq!(host.executions.len(), 24);
+    for slot in 0..3 {
+        let report = peer
+            .api(
+                "api/runs/get",
+                Some(json!({"id":format!("{slot}-123")})),
+                &mut host,
+            )
+            .await
+            .unwrap();
+        assert_eq!(report["run"]["status"], "completed");
+        assert_eq!(report["run"]["attempts"].as_array().unwrap().len(), 3);
+    }
+}
+
+#[tokio::test]
+async fn alternating_pools_preserve_reports_after_an_interrupted_replacement() {
+    let mut peer = Peer::new().await;
+    let mut host = Host::default();
+    let template = peer.start(&mut host).await;
+    for slot in 0..32 {
+        let mut run = template.clone();
+        run["id"] = json!(format!("{slot}-123"));
+        run["slot"] = json!(slot);
+        run["scheduled"] = json!(slot >= 16);
+        run["status"] = json!("completed");
+        run["created_at"] = json!(slot);
+        host.state.insert(format!("run-{slot}"), (run, 1));
+    }
+    // Interrupt the manual write after its pending archive entry was persisted.
+    host.fail_state_put_once = Some("run-0".into());
+    let query = json!({"account_id":"account-b","request_model":"gpt-6-astra","claimed_model":"gpt-6-astra","tier":"low"});
+    let err = peer
+        .api("api/runs/start", Some(query), &mut host)
+        .await
+        .unwrap_err();
+    assert_eq!(err.code, ErrorCode::Conflict);
+    assert_eq!(host.state["index"].0["pending"]["id"], "0-123");
+    peer.api(
+        "api/schedule",
+        Some(detection_input("modeltrace")),
+        &mut host,
+    )
+    .await
+    .unwrap();
+    due(&mut host);
+    peer.reconcile(&mut host).await;
+    assert_eq!(host.state["index"].0["entries"], json!([]));
+    assert_eq!(host.state["index"].0["pending"]["id"], "16-123");
+    assert_eq!(host.state["run-0"].0["id"], "0-123");
+    peer.start(&mut host).await;
+    let page = peer
+        .api_query("api/runs", "page=3", None, &mut host)
+        .await
+        .unwrap();
+    assert_eq!(page["total"], 34);
+    assert_eq!(page["runs"].as_array().unwrap().len(), 2);
+    for id in ["0-123", "16-123"] {
+        let report = peer
+            .api("api/runs/get", Some(json!({"id":id})), &mut host)
+            .await
+            .unwrap();
+        assert_eq!(report["archived"], true);
+        assert_eq!(report["run"]["id"], id);
+    }
 }
 
 #[tokio::test]

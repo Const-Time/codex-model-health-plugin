@@ -2,7 +2,7 @@
   "name": "codex-model-health-frontend",
   "private": true,
   "type": "module",
-  "version": "0.12.0",
+  "version": "0.12.1",
   "engines": {
     "node": ">=24"
   },

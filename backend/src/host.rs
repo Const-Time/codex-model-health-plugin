@@ -1,5 +1,5 @@
 use crate::{
-    domain::{AccountIdentity, Run},
+    domain::{AccountIdentity, Run, SLOTS},
     invalid,
 };
 use gateway_plugin_sdk::{
@@ -218,12 +218,29 @@ pub async fn state_put(
     Ok(reply.version)
 }
 
+fn run_namespace(slot: usize) -> &'static str {
+    // Route by the durable ID, not by run.scheduled: older scheduled runs
+    // still live in "runs", including any that were active during upgrade.
+    if slot < SLOTS {
+        "runs"
+    } else {
+        "scheduled-runs"
+    }
+}
+
 pub async fn read(host: &HostClient, slot: usize) -> Result<Option<(Run, u64)>, PluginFault> {
-    read_run(host, "runs", format!("run-{slot}")).await
+    read_run(host, run_namespace(slot), format!("run-{slot}")).await
 }
 
 pub async fn write(host: &HostClient, run: &Run, version: Option<u64>) -> Result<(), PluginFault> {
-    state_put(host, "runs", format!("run-{}", run.slot), run, version).await?;
+    state_put(
+        host,
+        run_namespace(run.slot),
+        format!("run-{}", run.slot),
+        run,
+        version,
+    )
+    .await?;
     Ok(())
 }
 
