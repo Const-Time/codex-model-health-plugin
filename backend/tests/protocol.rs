@@ -620,7 +620,7 @@ async fn run_account_name_prefers_trimmed_email_and_falls_back_to_name() {
 }
 
 const MEOW_SHA: &str = "dc608d5c097abf96575d5b34f49952ddbd27c281";
-const TRACE_SHA: &str = "09a0ae5009d943aa6cb5dd3c914b83b7e70826ac";
+const TRACE_SHA: &str = "9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab";
 
 fn github_reply(host: &mut Host, status: u16, body: Value) {
     host.http
@@ -930,12 +930,17 @@ async fn modeltrace_uses_same_host_path_and_resumes_frozen_plan() {
         .unwrap();
     assert_eq!(saved["run"]["status"], "completed");
     assert_eq!(saved["run"]["report"]["verdict"], "rejected");
-    assert_eq!(
-        saved["run"]["report"]["analysis"]["results"]
-            .as_array()
+    let analysis = &saved["run"]["report"]["analysis"];
+    let results = analysis["results"].as_array().unwrap();
+    assert_eq!(results.len(), 23);
+    assert!(results.iter().any(|row| row["model"] == "gpt-6.3-astra"));
+    assert_eq!(analysis["decision"], "reject");
+    assert!(
+        analysis["decision_checks"]
+            .as_object()
             .unwrap()
-            .len(),
-        22
+            .values()
+            .any(|passed| passed.as_bool() == Some(false))
     );
     let history = peer.api("api/runs", None, &mut host).await.unwrap();
     assert_eq!(history["runs"][0]["method"], "modeltrace");
@@ -946,6 +951,48 @@ async fn modeltrace_uses_same_host_path_and_resumes_frozen_plan() {
         .await
         .unwrap_err();
     assert_eq!(error.http_status, Some(400));
+    assert_eq!(host.executions.len(), 3);
+}
+
+#[tokio::test]
+async fn modeltrace_before_astra_update_keeps_its_original_scorer_on_resume() {
+    let mut host = Host {
+        numeric_answer: true,
+        ..Host::default()
+    };
+    let mut peer = Peer::new().await;
+    let started = peer
+        .api(
+            "api/runs/start",
+            Some(json!({
+                "method":"modeltrace", "account_id":"account-b", "key_id":"key-b",
+                "request_model":"gpt-6-astra", "claimed_model":"unified", "tier":"fixed"
+            })),
+            &mut host,
+        )
+        .await
+        .unwrap();
+    let id = &started["run"]["id"];
+    let plan = &mut host.state.values_mut().next().unwrap().0["plan"];
+    plan["engine_version"] = json!("09a0ae5");
+    plan["version"] = json!("09a0ae5");
+    plan["hash"] = json!("77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7");
+    let frozen = plan.clone();
+    drop(peer);
+
+    let mut peer = Peer::new().await;
+    for completed in 1..=3 {
+        let result = peer
+            .api("api/runs/step", Some(json!({"id":id})), &mut host)
+            .await
+            .unwrap();
+        let run = &result["run"];
+        assert_eq!(run["plan"], frozen);
+        assert_eq!(run["report"]["valid_samples"], completed);
+        let analysis = &run["report"]["analysis"];
+        assert_eq!(analysis["results"].as_array().unwrap().len(), 22);
+        assert!(analysis.get("decision_checks").is_none());
+    }
     assert_eq!(host.executions.len(), 3);
 }
 

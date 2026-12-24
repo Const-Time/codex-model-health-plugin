@@ -13,7 +13,9 @@ VENDOR = ROOT / "vendor/modeltrace"
 sys.path.insert(0, str(VENDOR))
 
 import fingerprint
+import fingerprint_09a0ae5
 import fingerprint_legacy
+import v6_portable_09a0ae5
 from gpt56_vnext.errors import AppError
 
 SOURCE = json.loads((VENDOR / "SOURCE.json").read_text())
@@ -31,12 +33,20 @@ class Detector:
     expected_counts: range
 
 
+# 两份上游源码都用同名绝对导入。只在启动时绑定旧模块自己的依赖，
+# 保持原文件逐字节一致，不切换全局 sys.modules 或运行中的评分器。
+fingerprint_09a0ae5.vp = v6_portable_09a0ae5
 CURRENT = Detector(fingerprint, BANK, range(308, 343))
 DETECTORS = {(BANK_HASH, ENGINE_VERSION): CURRENT}
-for version in ("d4131b3", "6cd4a8f"):
+# 续测绑定创建任务时的候选库和评分器，不能用新库重算已有样本。
+for version, engine, counts in (
+    ("d4131b3", fingerprint_legacy, range(292, 333)),
+    ("6cd4a8f", fingerprint_legacy, range(292, 333)),
+    ("09a0ae5", fingerprint_09a0ae5, range(308, 343)),
+):
     path = VENDOR / f"data/unified_bank-{version}.json"
     data = path.read_bytes()
-    detector = Detector(fingerprint_legacy, fingerprint_legacy.load_bank(path), range(292, 333))
+    detector = Detector(engine, engine.load_bank(path), counts)
     # Earlier Windows builds could freeze the CRLF checkout's digest.
     for content in (data, data.replace(b"\n", b"\r\n")):
         DETECTORS[(hashlib.sha256(content).hexdigest(), version)] = detector

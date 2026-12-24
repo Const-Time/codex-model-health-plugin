@@ -15,7 +15,7 @@
 | 项目 | 集成内容与固定版本 | 许可证 |
 | --- | --- | --- |
 | [Meow LLM Detector — chen-006](https://github.com/chen-006/meow-llm-detector) | 题目、响应解析、答案归一化与行为概率评分；引擎 4.5.4 / 基线 4.5.4-predictive.20261003.1；[提交 dc608d5](https://github.com/chen-006/meow-llm-detector/tree/dc608d5c097abf96575d5b34f49952ddbd27c281) | [PolyForm Noncommercial 1.0.0](vendor/meow/LICENSE) |
-| [ModelTrace — xqy2006](https://github.com/xqy2006/ModelTrace) | 原始指纹算法与统一候选库；[提交 09a0ae5](https://github.com/xqy2006/ModelTrace/tree/09a0ae5009d943aa6cb5dd3c914b83b7e70826ac) | [MIT](vendor/modeltrace/LICENSE) |
+| [ModelTrace — xqy2006](https://github.com/xqy2006/ModelTrace) | 原始指纹算法与统一候选库；[提交 9dfc8ae](https://github.com/xqy2006/ModelTrace/tree/9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab) | [MIT](vendor/modeltrace/LICENSE) |
 
 宿主集成使用 [Codex Proxy 公开 SDK](https://github.com/zyycn/codex-proxy-rs/tree/dd529d07ec8e13b3d2b504f45e51b494d3215e2a/backend/crates/gateway-plugin/sdk)、[@codex-proxy/ui](https://github.com/zyycn/codex-proxy-ui) v0.3.2，并参考 [官方插件示例与规范](https://github.com/zyycn/codex-proxy-plugins)。
 
@@ -25,7 +25,7 @@
 
 | 项目 | 当前支持 |
 | --- | --- |
-| 插件 ID / 版本 | `local.model-health` / `0.12.1` |
+| 插件 ID / 版本 | `local.model-health` / `0.13.0` |
 | 进程协议 | RPC v7；必须与本次升级后的宿主配套，需要本项目 3.15.0+；旧 RPC v5 制品需重新构建 |
 | 宿主清单范围 | `>=3.15.0, <4.0.0`；**还必须支持后台续调 v1 和 `host.account.probe` 管理员诊断扩展**（配套 Const-Time 宿主改动），版本号本身不代表支持；旧宿主拒绝开始 |
 | Release 平台 | Linux x86_64，glibc 2.36+（如 Debian 12）；不适用于 ARM64、Alpine/musl 或 Windows |
@@ -36,16 +36,16 @@
 
 ```text
 仓库：Const-Time/codex-model-health-plugin
-版本标签：v0.12.1（或留空查询最新稳定版）
+版本标签：v0.13.0（或留空查询最新稳定版）
 ```
 
-选择 `local.model-health-0.12.1-x86_64-unknown-linux-gnu.tar.gz`，核对平台与摘要后安装并启用。也可从 [Releases](https://github.com/Const-Time/codex-model-health-plugin/releases) 下载该文件，通过“上传包”安装。请不要上传 GitHub 自动生成的 **Source code (zip/tar.gz)**，它们是源码而不是插件制品。
+选择 `local.model-health-0.13.0-x86_64-unknown-linux-gnu.tar.gz`，核对平台与摘要后安装并启用。也可从 [Releases](https://github.com/Const-Time/codex-model-health-plugin/releases) 下载该文件，通过“上传包”安装。请不要上传 GitHub 自动生成的 **Source code (zip/tar.gz)**，它们是源码而不是插件制品。
 
 Release 同时提供同名 `.tar.gz.sha256`；下载两个附件后可校验：
 
 ```sh
-sha256sum -c local.model-health-0.12.1-x86_64-unknown-linux-gnu.tar.gz.sha256
-# macOS：shasum -a 256 -c local.model-health-0.12.1-x86_64-unknown-linux-gnu.tar.gz.sha256
+sha256sum -c local.model-health-0.13.0-x86_64-unknown-linux-gnu.tar.gz.sha256
+# macOS：shasum -a 256 -c local.model-health-0.13.0-x86_64-unknown-linux-gnu.tar.gz.sha256
 ```
 
 保留 `local.model-health` 是为了让原先本地安装的版本继续沿用同一插件身份与历史，不是更换发布账号。本 fork 维护者为 [Const-Time](https://github.com/Const-Time)。已有本地安装可在插件详情设置 GitHub 更新来源，或上传新版后确认切换；不要为了更新而删除原配置或私有数据。
@@ -59,7 +59,7 @@ sha256sum -c local.model-health-0.12.1-x86_64-unknown-linux-gnu.tar.gz.sha256
 5. 失败会暂停；点「继续检测」才会继续。每档最多追加 50% 重试预算。离开菜单、隐藏页面或关闭浏览器后由宿主后台串行发送后续题目。宿主重启、插件停用或升级后不自动续发；重新打开并手动继续，未确认结果按一次未知尝试计入预算。
 6. 从历史打开报告或续测。历史按最近更新时间倒序分页。手动和定时检测各有 16 个槽位，合并展示历史。各自的槽位用完后，插件会先归档可复用的完整报告，再创建新检测。
 
-Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace v6 展示前 5 个候选、家族及库外概率，完整 22 个候选的结果保存在报告中。3 个有效样本齐全且候选优势达到阈值时，报告会给出「更接近」结论。样本齐全但未达阈值时，报告显示「未归因」。
+Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace v6 展示前 5 个候选、家族及库外概率，完整 23 个候选的结果保存在报告中。3 个有效样本齐全且候选优势达到阈值时，报告会给出「更接近」结论。样本齐全但未达阈值时，报告显示「未归因」。新报告逐项列出首选概率、首选与次选的概率比、首选与未知来源的概率比，以及各自的最低要求。点击「复制诊断摘要」可分享前两名候选、概率、判定条件和有效样本数。摘要不含账号、密钥、请求 ID 或回答。
 
 两种方法都不是智商分数或模型身份认证，分数不混用。仍只选择宿主 OpenAI 账号；ModelTrace 候选库包含 GPT / Claude 家族，不等于新增 Claude 原生账号接入。只有相同方法、基线、模型与采样条件的复测才适合比较。
 
@@ -78,7 +78,7 @@ Meow 报告给出行为匹配、行为偏移或证据不足。ModelTrace v6 展�
 - 使用 `host.auth.list/get_runtime` 的非秘密账号资料及 `host.account.probe`，新任务不读取 Key 列表或原始凭据；旧任务仍使用原 Key 模型调用。
 - 每个 `host.model.execute_stream` 都显式指定 `account_id`、`client_key_id`、`provider=openai` 和 `protocol=openai`。主服务负责代理、鉴权、配额与最终计量；插件不搭建另一套 HTTP 出口。
 - 完整保留 Meow 的题目、参数、SSE 解析、答案归一化和概率评分。原源码放在 `vendor/meow`，文件哈希没有改变。Meow 版本 4.5.4；基线内容哈希冻结在每次任务中。
-- ModelTrace 的原始 `fingerprint.py` 和统一候选库固定在上游提交 `09a0ae5009d943aa6cb5dd3c914b83b7e70826ac`，来源及逐文件哈希见 `vendor/modeltrace/SOURCE.json`。复用随机题目生成、数字解析、v6 多视角归因与家族聚合。请求列表和指纹库分别更新。例如 `gpt-6.3-astra` 可作为请求模型，当前两个引擎都没有对应的指纹基线，只能与已有候选对比，无法据此确认该型号。账号能否使用某个模型以实际权限为准。旧任务沿用其原有算法和候选库。
+- ModelTrace 的原始 `fingerprint.py`、`v6_portable.py` 和统一候选库固定在上游提交 `9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab`，来源及逐文件哈希见 `vendor/modeltrace/SOURCE.json`。复用随机题目生成、数字解析、v6 多视角归因与家族聚合。请求列表和指纹库分别更新。自 v0.13.0 起，ModelTrace 已纳入 `gpt-6.3-astra` 指纹，Meow 的对照基线保持不变。比较 Astra 相邻版本时，请在同一模型和推理强度下完成三轮独立采样。账号能否使用某个模型以实际权限为准。旧任务沿用其原有算法和候选库。详见[检测引擎变更和续测兼容性](docs/upstream-2026-12-24.md)。
 - ModelTrace 生成 3 份独立题目后持久化，断点续测与失败重试保留题目和检测方法。通过现有 Responses 流发送单条用户消息，采样使用供应商默认值，不套用 Meow 的 256-token 短答参数。同一账号逐题执行。手动检测单题上限 90 秒，失败后人工续测，重试预算 50%（3 个有效样本、最多 5 次尝试）。
 - `ready → running → ready/paused/completed`；显式停止转 `stopped`。发送前先写 pending，异常中断后按一次未知结果计入预算。首轮所有题优先于重试；成功样本不重复计数。
 - 手动检测逐题执行，与定时批次互斥。不同账号的定时诊断可并行，等待网络响应时释放状态锁。用户暂停/结束保留当前题的结果；页面只轮询状态，不发送检测题目。每题发送前及续测时核对账号 ID、平台、启用状态和冻结的上游身份；Cookie 回写、令牌刷新导致的凭据版本变化不视作换号，认证类型或上游身份变化则中止续测。

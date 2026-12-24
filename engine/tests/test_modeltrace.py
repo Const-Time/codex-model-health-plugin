@@ -34,11 +34,35 @@ class ModelTraceTests(unittest.TestCase):
             self.assertEqual(hashlib.sha256((adapter.VENDOR / name).read_bytes()).hexdigest(), digest)
         catalogs = worker.handle({"op": "catalog"})["methods"]
         self.assertEqual([c["method"] for c in catalogs], ["meow", "modeltrace"])
-        self.assertEqual(len(catalogs[1]["models"]), 22)
-        self.assertEqual(catalogs[1]["engine_version"], "09a0ae5")
-        self.assertTrue({"gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra"}
+        self.assertEqual(len(catalogs[1]["models"]), 23)
+        self.assertEqual(catalogs[1]["engine_version"], "9dfc8ae")
+        self.assertTrue({"gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra"}
                         <= {m["id"] for m in catalogs[1]["models"]})
         self.assertEqual(catalogs[1]["family_count"], 2)
+
+    def test_previous_v6_plan_resumes_with_original_bank_and_scorer(self):
+        bank_hash = "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7"
+        plan = {**self.plan, "hash": bank_hash, "engine_version": "09a0ae5", "version": "09a0ae5"}
+        first = plan["jobs"][0]
+        query = {"plan": plan, "job_id": first["job_id"]}
+        self.assertEqual(worker.handle({"op": "payload", **query})["input"][0]["content"], first["prompt"])
+        detector = adapter.check_plan(plan)
+        self.assertIs(detector.engine, adapter.fingerprint_09a0ae5)
+        self.assertIs(detector.engine.vp, adapter.v6_portable_09a0ae5)
+        self.assertIsNot(detector.engine.vp, adapter.fingerprint.vp)
+        results = []
+        for job in plan["jobs"]:
+            sample = worker.handle({"op": "evaluate", "plan": plan, "job_id": job["job_id"],
+                                    "sse": sse("7," * job["expected_count"])})
+            results.append({"job_id": job["job_id"], **sample})
+        report = worker.handle({"op": "score", "plan": plan, "results": results})
+        self.assertEqual(report["valid_samples"], 3)
+        self.assertEqual(len(report["analysis"]["results"]), 22)
+        self.assertNotIn("decision_checks", report["analysis"])
+        self.assertNotIn("gpt-6.3-astra", {r["model"] for r in report["analysis"]["results"]})
+        for invalid in ({**plan, "hash": self.plan["hash"]}, {**self.plan, "hash": bank_hash}):
+            with self.assertRaises(worker.AppError):
+                adapter.check_plan(invalid)
 
     def test_legacy_banks_and_both_checkout_line_endings_remain_available(self):
         for version, count in (("d4131b3", 17), ("6cd4a8f", 18)):
@@ -82,6 +106,14 @@ class ModelTraceTests(unittest.TestCase):
             else:
                 self.assertEqual(report["verdict"], "rejected")
                 self.assertIsNone(report["analysis"]["accepted_model"])
+                analysis = report["analysis"]
+                thresholds = analysis["thresholds"]
+                self.assertEqual(analysis["decision_checks"], {
+                    "tau_abs": analysis["probability"] >= thresholds["tau_abs"],
+                    "dom_rival": analysis["rival_dominance_ratio"] >= thresholds["dom_rival"],
+                    "dom_u": analysis["unknown_dominance_ratio"] >= thresholds["dom_u"],
+                })
+                self.assertFalse(all(analysis["decision_checks"].values()))
             known_probability = sum(r["probability"] for r in report["analysis"]["results"])
             self.assertAlmostEqual(known_probability + report["analysis"]["unknown_probability"], 1)
             self.assertTrue(samples[-1]["answer_truncated"])

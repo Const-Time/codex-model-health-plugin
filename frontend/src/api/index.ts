@@ -22,6 +22,7 @@ export interface UpstreamCheck { method: Method; status: 'identical' | 'ahead' |
 export interface Bootstrap { maximum_concurrent_accounts?: number; scheduled_detection_supported?: boolean; background_supported: boolean; catalog: Catalog; sources: UpstreamSource[]; accounts: {id: string; enabled?: boolean; name: string; email?: string | null; plan: string | null}[]; keys: {id: string; name: string; enabled: boolean}[] }
 interface ReportBase { valid_samples: number; planned_samples: number; reasons: string[] }
 export interface MeowReport extends ReportBase { method?: 'meow'; verdict: 'match' | 'mismatch' | 'insufficient'; model: string | null; matches: Record<string, number>; thresholds: Record<string, number>; quality_status: string }
+export type TraceCondition = 'tau_abs' | 'dom_rival' | 'dom_u'
 export interface ModelTraceReport extends ReportBase {
   method: 'modeltrace'
   verdict: 'attributed' | 'insufficient' | 'rejected'
@@ -30,6 +31,11 @@ export interface ModelTraceReport extends ReportBase {
     accepted_model_name?: string
     reject_reason_zh?: string | null
     unknown_probability?: number
+    probability?: number
+    rival_dominance_ratio?: number
+    unknown_dominance_ratio?: number
+    thresholds?: Record<TraceCondition, number>
+    decision_checks?: Record<TraceCondition, boolean>
     family_prediction_name: string
     results: {model: string; display_name: string; probability: number}[]
     family_probabilities: {family: string; display_name: string; probability: number}[]

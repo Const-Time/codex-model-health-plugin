@@ -517,8 +517,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 
-ModelTrace fingerprint.py and data/unified_bank.json are unchanged from
-https://github.com/xqy2006/ModelTrace at 09a0ae5009d943aa6cb5dd3c914b83b7e70826ac.
+ModelTrace fingerprint.py, v6_portable.py and data/unified_bank.json are unchanged from
+https://github.com/xqy2006/ModelTrace at 9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab.
+Older runs use the original 22-model bank, fingerprint.py and v6_portable.py
+from 09a0ae5009d943aa6cb5dd3c914b83b7e70826ac, archived with a 09a0ae5 suffix.
 Source hashes: vendor/modeltrace/SOURCE.json. ModelTrace is MIT licensed.
 The integrated distribution continues to include Meow under PolyForm Noncommercial 1.0.0.
 

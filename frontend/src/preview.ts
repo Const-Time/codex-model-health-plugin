@@ -5,17 +5,43 @@ import { accountDisplayName } from './accountDisplay'
 const params = new URLSearchParams(location.search)
 const sources: UpstreamSource[] = [
   {method:'meow',label:'Meow',url:'https://github.com/chen-006/meow-llm-detector',bundled_commit:'dc608d5c097abf96575d5b34f49952ddbd27c281'},
-  {method:'modeltrace',label:'ModelTrace',url:'https://github.com/xqy2006/ModelTrace',bundled_commit:'09a0ae5009d943aa6cb5dd3c914b83b7e70826ac'},
+  {method:'modeltrace',label:'ModelTrace',url:'https://github.com/xqy2006/ModelTrace',bundled_commit:'9dfc8ae9e6a162b5a7f27e088bf7db7e2ecca6ab'},
 ]
 const catalog: MethodCatalog = {"method": "meow", "label": "Meow", "engine_version": "4.5.4", "id": "meow-gpt-other-cap98-efficient", "version": "4.5.4-predictive.20261003.1", "hash": "ff04ec844b5bd63c189748cff4caaf039be9cb908f398cb6c279efab9e8c4aec", "models": [{"id": "gpt-6.1-sol"}, {"id": "gpt-6-astra"}, {"id": "gpt-5.6-terra"}, {"id": "gpt-6-luna"}], "tiers": [{"id": "low", "count": 32}, {"id": "medium", "count": 64}, {"id": "high", "count": 128}]}
-const trace: MethodCatalog = {"method": "modeltrace", "label": "ModelTrace", "id": "modeltrace-unified", "engine_version": "09a0ae5", "version": "09a0ae5", "hash": "77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7", "models": [{"id": "gpt-5.4", "label": "gpt-5.4"}, {"id": "gpt-5.5", "label": "gpt-5.5"}, {"id": "gpt-5.6-sol", "label": "gpt-5.6-sol"}, {"id": "gpt-5.6-terra", "label": "gpt-5.6-terra"}, {"id": "gpt-5.6-luna", "label": "gpt-5.6-luna"}, {"id": "gpt-6-astra", "label": "gpt-6-astra"}, {"id": "gpt-6-sol", "label": "gpt-6-sol"}, {"id": "gpt-6-luna", "label": "gpt-6-luna"}, {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"}, {"id": "gpt-6.1-terra", "label": "gpt-6.1-terra"}, {"id": "gpt-6.2-astra", "label": "gpt-6.2-astra"}, {"id": "gpt-6.2-sol", "label": "gpt-6.2-sol"}, {"id": "claude-haiku-4-5-20251001", "label": "claude-haiku-4-5-20251001"}, {"id": "claude-sonnet-4-6", "label": "claude-sonnet-4-6"}, {"id": "claude-sonnet-5", "label": "claude-sonnet-5"}, {"id": "claude-opus-4-6", "label": "claude-opus-4-6"}, {"id": "claude-opus-4-7", "label": "claude-opus-4-7"}, {"id": "claude-opus-4-8", "label": "claude-opus-4-8"}, {"id": "claude-opus-5", "label": "claude-opus-5"}, {"id": "claude-opus-5-5", "label": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5", "label": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5", "label": "claude-haiku-5-5"}], "family_count": 2, "tiers": [{"id": "fixed", "count": 3}]}
+const trace: MethodCatalog = {"method": "modeltrace", "label": "ModelTrace", "id": "modeltrace-unified", "engine_version": "9dfc8ae", "version": "9dfc8ae", "hash": "8d5484b9e67df606d9bf00e59525be43c03386760176a13c42d92d37f723334a", "models": [{"id": "gpt-5.4", "label": "gpt-5.4"}, {"id": "gpt-5.5", "label": "gpt-5.5"}, {"id": "gpt-5.6-sol", "label": "gpt-5.6-sol"}, {"id": "gpt-5.6-terra", "label": "gpt-5.6-terra"}, {"id": "gpt-5.6-luna", "label": "gpt-5.6-luna"}, {"id": "gpt-6-astra", "label": "gpt-6-astra"}, {"id": "gpt-6-sol", "label": "gpt-6-sol"}, {"id": "gpt-6-luna", "label": "gpt-6-luna"}, {"id": "gpt-6.1-sol", "label": "gpt-6.1-sol"}, {"id": "gpt-6.1-terra", "label": "gpt-6.1-terra"}, {"id": "gpt-6.2-astra", "label": "gpt-6.2-astra"}, {"id": "gpt-6.2-sol", "label": "gpt-6.2-sol"}, {"id": "gpt-6.3-astra", "label": "gpt-6.3-astra"}, {"id": "claude-haiku-4-5-20251001", "label": "claude-haiku-4-5-20251001"}, {"id": "claude-sonnet-4-6", "label": "claude-sonnet-4-6"}, {"id": "claude-sonnet-5", "label": "claude-sonnet-5"}, {"id": "claude-opus-4-6", "label": "claude-opus-4-6"}, {"id": "claude-opus-4-7", "label": "claude-opus-4-7"}, {"id": "claude-opus-4-8", "label": "claude-opus-4-8"}, {"id": "claude-opus-5", "label": "claude-opus-5"}, {"id": "claude-opus-5-5", "label": "claude-opus-5-5"}, {"id": "claude-sonnet-5-5", "label": "claude-sonnet-5-5"}, {"id": "claude-haiku-5-5", "label": "claude-haiku-5-5"}], "family_count": 2, "tiers": [{"id": "fixed", "count": 3}]}
 const methods: Catalog = {methods:[catalog,trace]}
 const previewAccounts = [
   {id:'demo-a',name:'OPENAI账号',email:'primary@example.com',plan:'pro'},
   {id:'demo-b',name:'OPENAI账号',email:'backup@example.com',plan:'plus'},
   {id:'demo-c',name:'无邮箱账号',email:'   ',plan:'free'},
 ]
-function traceReport(valid: number): ModelTraceReport {return {method:'modeltrace',verdict:valid===3?'attributed':'insufficient',valid_samples:valid,planned_samples:3,reasons:valid===3?[]:['samples_incomplete'],analysis:valid?{prediction_name:'gpt-6-astra',family_prediction_name:'GPT',results:['gpt-6-astra','gpt-6-sol','gpt-5.6-sol','claude-opus-5','gpt-5.5'].map((model,i)=>({model,display_name:model,probability:[.84,.08,.03,.025,.025][i]!})),family_probabilities:[{family:'gpt',display_name:'GPT',probability:.975},{family:'claude',display_name:'Claude',probability:.025}]}:null}}
+function traceReport(valid: number): ModelTraceReport {
+  const rejected = params.get('scenario') === 'trace-rejected'
+  const legacy = params.get('scenario') === 'trace-legacy'
+  const names = legacy
+    ? ['gpt-6-astra', 'gpt-6-sol', 'gpt-5.6-sol', 'claude-opus-5', 'gpt-5.5']
+    : ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6-astra', 'gpt-6.2-sol', 'claude-opus-5']
+  const probabilities = rejected ? [.45, .37, .06, .03, .02] : [.81, .08, .03, .025, .015]
+  const unknown = rejected ? .07 : .04
+  return {
+    method: 'modeltrace', verdict: valid < 3 ? 'insufficient' : rejected ? 'rejected' : 'attributed',
+    valid_samples: valid, planned_samples: 3, reasons: valid === 3 ? [] : ['samples_incomplete'],
+    analysis: valid ? {
+      prediction_name: names[0]!, family_prediction_name: 'GPT',
+      results: names.map((model, index) => ({model, display_name: model, probability: probabilities[index]!})),
+      family_probabilities: [
+        {family: 'gpt', display_name: 'GPT', probability: 1 - unknown - probabilities[4]!},
+        {family: 'claude', display_name: 'Claude', probability: probabilities[4]!},
+      ],
+      probability: probabilities[0], unknown_probability: unknown,
+      rival_dominance_ratio: probabilities[0]! / probabilities[1]!,
+      unknown_dominance_ratio: probabilities[0]! / unknown,
+      thresholds: {tau_abs: .46, dom_rival: 1.65, dom_u: 1.4},
+      decision_checks: legacy ? undefined : {tau_abs: !rejected, dom_rival: !rejected, dom_u: true},
+      reject_reason_zh: rejected ? '首选与 gpt-6.2-astra 的概率比约为 1.216 倍，未达到 1.65 倍' : null,
+    } : null,
+  }
+}
 function report(valid: number, total: number): Report { return {verdict:valid >= total*.6 ? 'match' : 'insufficient',model:valid>=total*.6 ? 'gpt-6-astra':null,valid_samples:valid,planned_samples:total,matches:{'gpt-6-astra':valid ? .987 : .333,'gpt-5.6-sol':valid ? .011 : .333,'other_known_external':valid ? .002 : .334},thresholds:{'gpt-6-astra':.92,'gpt-5.6-sol':.94,'other_known_external':.98},reasons:valid>=total*.6?[]:['samples_incomplete'],quality_status:valid>=total*.6?'sufficient':'insufficient_valid_samples'} }
 function example(id: string, total = 32): Run {return {id,created_at:Date.now()-3600000,updated_at:Date.now()-3500000,account_id:'demo-a',account_name:'主账号 A · 固定代理',key_name:'模型体检专用',status:'completed',inflight:null,plan:{engine_version:'4.5.4',id:catalog.id,version:catalog.version,hash:catalog.hash,tier:'low',claimed_model:'gpt-6-astra',request_model:'gpt-6-astra',jobs:Array.from({length:total},(_,i)=>({job_id:`probe-${i%6}:${Math.floor(i/6)}`})),retry_budget:Math.ceil(total/2)},attempts:Array.from({length:total},(_,i)=>({job_id:`probe-${i%6}:${Math.floor(i/6)}`,status:'ok',category:'cat',answer:'cat',request_id:`preview-request-${i+1}`})),report:report(total,total)}}
 function summary(r: Run): History {return {id:r.id,method:r.plan.method,created_at:r.created_at,updated_at:r.updated_at,account_name:r.account_name,account_id:r.account_id,key_name:r.key_name,request_model:r.plan.request_model,claimed_model:r.plan.claimed_model,tier:r.plan.tier,baseline_hash:r.plan.hash,status:r.status,attempts:r.attempts.length,planned:r.plan.jobs.length,report:r.report}}
@@ -93,6 +119,9 @@ export function installPreview() {
       r.account_id = selectedAccount.id
       r.account_name = accountDisplayName(selectedAccount)
       Object.assign(r.plan,{method:data.method,engine_version:selected.engine_version,id:selected.id,hash:selected.hash,version:selected.version,tier:data.tier,claimed_model:data.claimed_model,request_model:data.request_model})
+      if (data.method === 'modeltrace' && params.get('scenario') === 'trace-legacy') {
+        Object.assign(r.plan, {engine_version: '09a0ae5', version: '09a0ae5', hash: '77e3a4b469ffdd8de4a546cc790cf71b72caf6e3de777ccb82e2ce9d39b697f7'})
+      }
       runs.unshift(r);void drive(r);return respond({run:r,background_running:true})
     }
     const r=runs.find(r=>r.id===data.id)
